@@ -1,0 +1,56 @@
+{
+  "model": "Range B; original midpoint setup trigger, then OCO orders at range boundaries; one filled direction",
+  "data": {
+    "bars": 7178,
+    "from_utc": "2026-12-11T05:09:00Z",
+    "to_utc": "2026-12-18T10:53:00Z",
+    "source": "BTC Market Engine artifact 17522865354 / run 50999639827"
+  },
+  "baseline_reference": {
+    "trades": 14,
+    "net_dollars": 1028.048125,
+    "net_R": 7.327282678377288,
+    "max_drawdown_dollars": 152.851625
+  },
+  "assumptions": {
+    "range_detection": "Unchanged Range B: confirmed alternating M5 pivots 2+2, then 8 fully closed M5 bars; min width 0.3%",
+    "setup_trigger": "Same midpoint-touch setup event as original; OCO orders armed after midpoint candle closes",
+    "orders": "Buy-stop at range high and sell-stop at range low; first fill cancels the other",
+    "initial_stop": "Opposite range boundary with original midpoint-based 0.05% buffer",
+    "break_even": "Same +1R rule",
+    "trailing": "Same confirmed M1 swing 3 left + 3 right, after BE",
+    "execution": "One MNQ contract approximation; stop-market trigger/gap fill, one adverse tick per side",
+    "costs": "$0.62 commission per side; $2/point; 0.25 tick; one tick slippage per side",
+    "ambiguity": "Same M1 bar touches both OCO boundaries: counted ambiguous, no invented fill order",
+    "warning": "NQ=F feed with MNQ multiplier/cost approximation, not broker execution data"
+  },
+  "results": {
+    "no_dead_hours_filter": {
+      "range_candidates": 191,
+      "ranges_considered": 17,
+      "midpoint_setup_signals": 13,
+      "filled_trades": 13,
+      "ambiguous_both_boundaries_same_m1_bar": 0,
+      "no_midpoint_touch": 4,
+      "midpoint_touched_but_no_boundary_fill": 0,
+      "dead_hour_rejections": 0,
+      "net_dollars": -140.19000000000705,
+      "net_R": 1.8856038819203995,
+      "max_drawdown_dollars": 1867.750000000007
+    },
+    "dead_hours_0000_0730_europe_warsaw": {
+      "range_candidates": 191,
+      "ranges_considered": 23,
+      "midpoint_setup_signals": 14,
+      "filled_trades": 14,
+      "ambiguous_both_boundaries_same_m1_bar": 0,
+      "no_midpoint_touch": 5,
+      "midpoint_touched_but_no_boundary_fill": 0,
+      "dead_hour_rejections": 4,
+      "net_dollars": -217.1820000000075,
+      "net_R": 1.4610303557219164,
+      "max_drawdown_dollars": 2165.7620000000074
+    }
+  },
+  "interpretation": "Range candidate count is identical because the detector is unchanged. Executed trade count and P&L differ because a one-position OCO trade has a different lifetime and different entry prices from the two-leg midpoint hedge. The 13 vs 14 count is a real scheduling/lifecycle difference, not a change to the range detector."
+}
