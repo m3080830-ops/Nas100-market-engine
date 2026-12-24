@@ -3,7 +3,7 @@ import json, os, sqlite3, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 SYMBOLS = ("NAS100_USDT", "XAU_USDT")
-BASE = "https://api.mexc.com/api/v1/contract"
+BASE = "https://contract.mexc.com/api/v1/contract"
 DB_PATH = os.environ.get("OCO_DB_PATH", "./data/oco_history.sqlite3")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "10"))
 MIN_RANGE_PCT = 0.003
@@ -108,7 +108,7 @@ def detect_range(m5, last_range_key=None):
         key=f"{m5[a[1]]['time']}:{m5[b[1]]['time']}:{m5[end-1]['time']}"
         if width < MIN_RANGE_PCT or key==last_range_key: continue
         return {"key":key,"high":hi,"low":lo,"mid":mid,"width_pct":width*100,
-                "formed_at":m5[end-1]["time"],"status":"WAIT_MIDPOINT"}
+                "formed_at":m5[end-1]["time"]+300,"status":"WAIT_MIDPOINT"}
     return None
 
 def swing_trailing(m1, pos):
@@ -139,14 +139,14 @@ def process(symbol, m1, m5):
         rg=s["range"]
         if rg and s["position"] is None and s["oco"] is None:
             # Midpoint touch is accepted only after the M1 candle closes.
-            if rg["status"]=="WAIT_MIDPOINT" and last["low"]<=rg["mid"]<=last["high"]:
+            if rg["status"]=="WAIT_MIDPOINT" and last["time"]>=rg["formed_at"] and last["low"]<=rg["mid"]<=last["high"]:
                 rg["status"]="ARMED"; rg["armed_at"]=last["time"]
                 s["oco"]={"buy_stop":rg["high"],"sell_stop":rg["low"],"armed_at":last["time"]}
                 log(symbol,"OCO_ARMED",rg["mid"],buy_stop=rg["high"],sell_stop=rg["low"])
-            elif rg["status"]=="WAIT_MIDPOINT" and last["time"]>rg["formed_at"] and (
+            elif rg["status"]=="WAIT_MIDPOINT" and last["time"]>=rg["formed_at"] and (
                 last["high"]>=rg["high"] or last["low"]<=rg["low"]):
                 rg["status"]="REJECTED"; log(symbol,"REJECT_BEFORE_MIDPOINT",last["close"])
-        if s["oco"] and s["position"] is None:
+        if s["oco"] and s["position"] is None and last["time"]>s["oco"]["armed_at"]:
             o=s["oco"]; direction=None; fill=None
             hit_long=last["high"]>=o["buy_stop"]; hit_short=last["low"]<=o["sell_stop"]
             if hit_long and hit_short:
@@ -158,13 +158,13 @@ def process(symbol, m1, m5):
             if direction:
                 s["position"]={"symbol":symbol,"direction":direction,"entry":fill,"sl":rg["mid"],
                     "initial_sl":rg["mid"],"opened_at":now(),"range_high":rg["high"],"range_low":rg["low"],
-                    "last_swing_idx":-1}
+                    "last_swing_idx":-1,"entry_bar_time":last["time"]}
                 log(symbol,"PAPER_ENTRY",fill,direction=direction,initial_sl=rg["mid"])
                 s["oco"]=None
         pos=s["position"]
         if pos:
-            swing_trailing(m1,pos)
-            # SL is checked on each newly closed M1 candle; conservative OHLC handling.
+            # Check the SL that was active during this candle BEFORE confirming a new swing.
+            # A swing confirmed at this close becomes effective only on the next M1 candle.
             hit=(last["low"]<=pos["sl"]) if pos["direction"]=="LONG" else (last["high"]>=pos["sl"])
             if hit:
                 exit_price=pos["sl"]
@@ -178,6 +178,8 @@ def process(symbol, m1, m5):
                        pos["sl"],"SL",pnl,rr,pos["range_high"],pos["range_low"],json.dumps(pos)))
                 log(symbol,"PAPER_EXIT_SL",exit_price,direction=pos["direction"],pnl_points=pnl,r_multiple=rr)
                 s["position"]=None; s["range"]=None
+            else:
+                swing_trailing(m1,pos)
 
 def snapshot():
     with LOCK:
