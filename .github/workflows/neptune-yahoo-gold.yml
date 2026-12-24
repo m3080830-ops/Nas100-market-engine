@@ -1,0 +1,30 @@
+name: Neptune Yahoo Gold Data
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - download_gold_yahoo.py
+      - .github/workflows/neptune-yahoo-gold.yml
+  workflow_dispatch:
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install data downloader
+        run: python -m pip install --upgrade pip yfinance pandas
+      - name: Download one week of 1-minute gold futures
+        run: python download_gold_yahoo.py
+      - name: Upload gold dataset
+        uses: actions/upload-artifact@v4
+        with:
+          name: neptune-yahoo-gold-gc-1m-7d
+          path: |
+            data/yahoo_gold_gc_1m_7d.csv
+            data/yahoo_gold_gc_1m_7d_meta.json
+          if-no-files-found: error
+          retention-days: 14
