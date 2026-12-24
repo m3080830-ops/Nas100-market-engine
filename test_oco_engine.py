@@ -1,5 +1,5 @@
 import unittest
-from oco_engine import pivots, detect_range, process, STATE
+from oco_engine import pivots, detect_range, process, STATE, init_db
 
 def bars(n=20, hi=101.0, lo=99.0):
     out=[]
@@ -11,6 +11,9 @@ def bars(n=20, hi=101.0, lo=99.0):
     return out
 
 class OcoRangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
     def test_pivot_requires_right_closed_bars(self):
         data=bars()
         self.assertNotIn(("H",2,102.0), pivots(data[:4],2,2))
