@@ -181,8 +181,7 @@ def pivots(candles, left, right):
     return found
 
 
-def detect_range_a(m5, last_range_key):
-    points = pivots(m5, PIVOT_LEFT_A, PIVOT_RIGHT_A)
+def detect_range_a(m5, points, last_range_key):
     for j in range(len(points) - 1, 0, -1):
         a, b = points[j - 1], points[j]
         if a[0] == b[0] or b[1] < a[1]:
@@ -246,18 +245,22 @@ def close_trade(trades, pos, exit_price, exit_ts, reason):
     })
 
 
-def update_trailing(m1_hist, pos):
-    points = pivots(m1_hist, TRAIL_LEFT, TRAIL_RIGHT)
-    newest = len(m1_hist) - 1
-    for typ, idx, price in points:
-        if idx + TRAIL_RIGHT != newest or idx <= pos["last_swing_idx"]:
-            continue
-        if pos["direction"] == "LONG" and typ == "L" and price > pos["sl"]:
-            pos["sl"] = price
-            pos["last_swing_idx"] = idx
-        elif pos["direction"] == "SHORT" and typ == "H" and price < pos["sl"]:
-            pos["sl"] = price
-            pos["last_swing_idx"] = idx
+def update_trailing(m1, current_index, pos):
+    idx = current_index - TRAIL_RIGHT
+    if idx < TRAIL_LEFT or idx <= pos["last_swing_idx"]:
+        return
+    current = m1[idx]
+    neighbours = m1[idx-TRAIL_LEFT:idx] + m1[idx+1:current_index+1]
+    is_high = current["high"] > max(x["high"] for x in neighbours)
+    is_low = current["low"] < min(x["low"] for x in neighbours)
+    if is_high == is_low:
+        return
+    if pos["direction"] == "LONG" and is_low and current["low"] > pos["sl"]:
+        pos["sl"] = current["low"]
+        pos["last_swing_idx"] = idx
+    elif pos["direction"] == "SHORT" and is_high and current["high"] < pos["sl"]:
+        pos["sl"] = current["high"]
+        pos["last_swing_idx"] = idx
 
 
 def run_variant(name, m1, m5, m15, kind, n=None):
@@ -266,19 +269,36 @@ def run_variant(name, m1, m5, m15, kind, n=None):
     state = {"range": None, "oco": None, "position": None, "last_range_key": None}
     m5_i = m15_i = 0
     closed_m5, closed_m15 = [], []
+    a_pivots = []
 
     for i, bar in enumerate(m1):
         t = bar["time"]
+        new_m5 = new_m15 = False
         while m5_i < len(m5) and m5[m5_i]["time"] + M5_SECONDS <= t:
             closed_m5.append(m5[m5_i])
             m5_i += 1
+            new_m5 = True
         while m15_i < len(m15) and m15[m15_i]["time"] + M15_SECONDS <= t:
             closed_m15.append(m15[m15_i])
             m15_i += 1
-        m1_hist = m1[:i+1]
+            new_m15 = True
+
+        if new_m5 and len(closed_m5) >= PIVOT_LEFT_A + PIVOT_RIGHT_A + 1:
+            pivot_idx = len(closed_m5) - 1 - PIVOT_RIGHT_A
+            pivot = closed_m5[pivot_idx]
+            neighbours = closed_m5[pivot_idx-PIVOT_LEFT_A:pivot_idx] + closed_m5[pivot_idx+1:pivot_idx+PIVOT_RIGHT_A+1]
+            is_high = pivot["high"] > max(x["high"] for x in neighbours)
+            is_low = pivot["low"] < min(x["low"] for x in neighbours)
+            if is_high != is_low:
+                a_pivots.append(("H" if is_high else "L", pivot_idx, pivot["high"] if is_high else pivot["low"]))
 
         if state["position"] is None and state["oco"] is None and state["range"] is None:
-            candidate = detect_range_a(closed_m5, state["last_range_key"]) if kind == "A" else detect_range_b(closed_m15, n, state["last_range_key"])
+            if kind == "A" and new_m5:
+                candidate = detect_range_a(closed_m5, a_pivots, state["last_range_key"])
+            elif kind == "B" and new_m15:
+                candidate = detect_range_b(closed_m15, n, state["last_range_key"])
+            else:
+                candidate = None
             if candidate:
                 state["range"] = candidate
                 state["last_range_key"] = candidate["key"]
@@ -327,7 +347,7 @@ def run_variant(name, m1, m5, m15, kind, n=None):
                 state["position"] = None
                 state["range"] = None
             else:
-                update_trailing(m1_hist, pos)
+                update_trailing(m1, i, pos)
 
     open_position = state["position"] is not None
     open_range = state["range"] is not None
