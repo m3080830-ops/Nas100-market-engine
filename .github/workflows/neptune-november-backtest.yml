@@ -1,5 +1,13 @@
 name: Neptune Variant A November 2026 backtest
 on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - '.github/workflows/neptune-november-backtest.yml'
+      - 'download_mexc_november.py'
+      - 'backtest_variant_a.py'
+      - 'oco_engine.py'
   workflow_dispatch:
 jobs:
   backtest:
