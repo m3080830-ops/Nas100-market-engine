@@ -12,7 +12,7 @@ RANGE_BARS = 8
 TRAIL_LEFT = TRAIL_RIGHT = 3
 LOCK = threading.RLock()
 STATE = {s: {"m1": [], "m5": [], "range": None, "oco": None, "position": None,
-             "last_m1": None, "last_m5": None, "health": "STARTING", "last_error": None}
+             "last_m1": None, "last_m5": None, "last_range_key": None, "health": "STARTING", "last_error": None}
          for s in SYMBOLS}
 
 def now():
@@ -89,8 +89,13 @@ def pivots(candles, left, right):
     out=[]
     for i in range(left, len(candles)-right):
         c=candles[i]; l=candles[i-left:i]; r=candles[i+1:i+right+1]
-        if c["high"] > max(x["high"] for x in l+r): out.append(("H",i,c["high"]))
-        if c["low"] < min(x["low"] for x in l+r): out.append(("L",i,c["low"]))
+        is_high = c["high"] > max(x["high"] for x in l+r)
+        is_low = c["low"] < min(x["low"] for x in l+r)
+        # An outside candle can qualify as both; OHLC cannot reveal pivot order, so ignore it.
+        if is_high == is_low:
+            continue
+        if is_high: out.append(("H",i,c["high"]))
+        if is_low: out.append(("L",i,c["low"]))
     return out
 
 def detect_range(m5, last_range_key=None):
@@ -106,7 +111,8 @@ def detect_range(m5, last_range_key=None):
         hi=max(x["high"] for x in window); lo=min(x["low"] for x in window)
         mid=(hi+lo)/2; width=(hi-lo)/mid if mid else 0
         key=f"{m5[a[1]]['time']}:{m5[b[1]]['time']}:{m5[end-1]['time']}"
-        if width < MIN_RANGE_PCT or key==last_range_key: continue
+        if width < MIN_RANGE_PCT: continue
+        if key==last_range_key: return None
         return {"key":key,"high":hi,"low":lo,"mid":mid,"width_pct":width*100,
                 "formed_at":m5[end-1]["time"]+300,"status":"WAIT_MIDPOINT"}
     return None
@@ -133,9 +139,10 @@ def process(symbol, m1, m5):
         last=m1[-1]
         # Refresh range only while no OCO or open position exists.
         if s["position"] is None and s["oco"] is None:
-            nr=detect_range(m5, s["range"]["key"] if s["range"] else None)
+            nr=detect_range(m5, s.get("last_range_key"))
             if nr:
-                s["range"]=nr; log(symbol,"RANGE_DETECTED",nr["mid"],**nr)
+                s["range"]=nr; s["last_range_key"]=nr["key"]
+                log(symbol,"RANGE_DETECTED",nr["mid"],**nr)
         rg=s["range"]
         if rg and s["position"] is None and s["oco"] is None:
             # Midpoint touch is accepted only after the M1 candle closes.

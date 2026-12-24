@@ -32,18 +32,29 @@ class OcoRangeTests(unittest.TestCase):
     def test_midpoint_touch_cannot_fill_oco_on_same_candle(self):
         sym="NAS100_USDT"
         s=STATE[sym]
-        s.update({"m1":[],"m5":[],"range":{"key":"test","high":102.0,"low":98.0,
-          "mid":100.0,"formed_at":1000,"status":"WAIT_MIDPOINT"},"oco":None,"position":None})
         m5=bars()
-        m1=[{"time":1000,"open":100.0,"high":102.0,"low":98.0,"close":101.0,"volume":1.0}]
+        rg=detect_range(m5)
+        self.assertIsNotNone(rg)
+        s.update({"m1":[],"m5":[],"range":rg,"oco":None,"position":None,
+                  "last_range_key":rg["key"]})
+        # The candle closes exactly when the range is confirmed and touches both boundaries.
+        m1=[{"time":rg["formed_at"],"open":rg["mid"],"high":rg["high"],"low":rg["low"],
+             "close":rg["mid"],"volume":1.0}]
         process(sym,m1,m5)
         self.assertIsNotNone(s["oco"])
         self.assertIsNone(s["position"])
         # The next closed M1 candle can fill the previously armed stop.
-        m1.append({"time":1060,"open":101.0,"high":103.0,"low":100.5,"close":102.0,"volume":1.0})
+        m1.append({"time":rg["formed_at"]+60,"open":rg["mid"],"high":rg["high"]+1,
+                   "low":rg["mid"]+0.1,"close":rg["high"],"volume":1.0})
         process(sym,m1,m5)
         self.assertEqual(s["position"]["direction"],"LONG")
-        s.update({"m1":[],"m5":[],"range":None,"oco":None,"position":None})
+        s.update({"m1":[],"m5":[],"range":None,"oco":None,"position":None,"last_range_key":None})
+
+    def test_outside_candle_is_not_used_as_two_ordered_pivots(self):
+        data=bars()
+        data[8]["high"]=110.0
+        data[8]["low"]=90.0
+        self.assertFalse(any(i==8 for _,i,_ in pivots(data,2,2)))
 
 if __name__=="__main__":
     unittest.main()
