@@ -305,7 +305,7 @@ def run_variant(name, m1, m5, m15, kind, n=None):
                 range_count += 1
 
         rg = state["range"]
-        if rg and kind == "B" and t >= rg["expires_at"]:
+        if rg and kind == "B" and state["position"] is None and t >= rg["expires_at"]:
             expired_count += 1
             state["range"] = None
             state["oco"] = None
@@ -446,6 +446,7 @@ def main():
         f"- Symbol: {SYMBOL}",
         f"- Zakres UTC: {fmt_ts(start_ts)} — {fmt_ts(end_ts)}",
         "- Źródło: publiczne MEXC Futures API, świece M1; M5/M15 agregowane wyłącznie z kompletnych świec M1.",
+        "- Variant B: range to rolling window ostatnich N zamkniętych świec M15; aktywność wygasa po 16 kolejnych świecach M15 od zamknięcia okna. TTL nie kasuje pozycji już otwartej.",
         "- No-lookahead: w każdym kroku M1 dostępne są tylko świece M5/M15, których czas zamknięcia nie przekracza czasu otwarcia bieżącej świecy M1.",
         "- Egzekucja: paper; midpoint arms OCO, fill najwcześniej na kolejnej świecy M1; SL midpoint; trailing swing M1 L/R=3; bez TP i bez wymuszonego zamykania na końcu zakresu.",
         "",
