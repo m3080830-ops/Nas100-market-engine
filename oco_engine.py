@@ -1,5 +1,5 @@
 """Paper OCO Variant A engine. Public MEXC data only; never submits orders."""
-import json, os, sqlite3, threading, time, urllib.parse, urllib.request
+import json, os, sqlite3, tempfile, threading, time, urllib.parse, urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -245,10 +245,28 @@ def run():
                 with LOCK:
                     previous=s["last_m1"]
                 if previous is None:
+                    # Rebuild the in-memory OCO/range/position state from recent
+                    # closed candles. Use a disposable SQLite file so historical
+                    # replay does not duplicate live dashboard events/trades.
+                    original_db_path = DB_PATH
+                    try:
+                        with tempfile.TemporaryDirectory() as td:
+                            DB_PATH = os.path.join(td, "bootstrap.sqlite3")
+                            init_db()
+                            for i, bar in enumerate(m1):
+                                hist1 = m1[:i+1]
+                                hist5 = [x for x in m5 if x["time"]+300 <= bar["time"]+60]
+                                if len(hist5) < 12:
+                                    continue
+                                process(sym, hist1[-500:], hist5[-500:])
+                    finally:
+                        DB_PATH = original_db_path
                     with LOCK:
                         s["m1"],s["m5"]=m1,m5
                         s["last_m1"]=m1[-1]["time"]; s["last_m5"]=m5[-1]["time"]; s["health"]="OK"
-                    log(sym,"DATA_BOOTSTRAP",m1[-1]["close"],m1_bars=len(m1),m5_bars=len(m5))
+                    log(sym,"DATA_BOOTSTRAP",m1[-1]["close"],m1_bars=len(m1),m5_bars=len(m5),
+                        restored_range=bool(s["range"]),restored_oco=bool(s["oco"]),
+                        restored_position=bool(s["position"]))
                 else:
                     new=[x for x in m1 if x["time"]>previous]
                     for bar in new:
