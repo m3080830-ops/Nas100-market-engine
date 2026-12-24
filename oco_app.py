@@ -21,7 +21,7 @@ def page():
     ev="".join(f"<tr><td>{esc(e['ts'])}</td><td>{esc(e['symbol'])}</td><td>{esc(e['event'])}</td><td>{esc(e['price'])}</td></tr>" for e in events)
     return f"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=refresh content=10><title>OCO Variant A</title>
     <style>body{{margin:0;background:#0b0e13;color:#edf1f7;font:14px Arial;padding:20px}}h1{{margin:0}}.muted{{color:#99a5b5}}.card{{background:#171d27;border:1px solid #303a49;border-radius:12px;padding:18px;margin:16px 0}}.price{{font-size:30px;font-weight:bold}}.error{{color:#ff8585}}table{{border-collapse:collapse;width:100%;font-size:12px;overflow:auto}}td,th{{padding:8px;border-bottom:1px solid #303a49;text-align:left}}.wrap{{overflow-x:auto}}</style></head><body>
-    <h1>BTC Market Engine — OCO Variant A</h1><p class=muted>Paper simulation · MEXC public market data · No real orders</p>{cards}
+    <h1>Neptune Engine — NAS100 · Variant A</h1><p class=muted>Paper simulation · MEXC public market data · No real orders</p>{cards}
     <section class=card><h2>Closed paper positions</h2><div class=wrap><table><tr><th>Closed UTC</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Points</th><th>R</th></tr>{rows}</table></div></section>
     <section class=card><h2>Event log</h2><div class=wrap><table><tr><th>UTC</th><th>Symbol</th><th>Event</th><th>Price</th></tr>{ev}</table></div></section></body></html>"""
 class Handler(BaseHTTPRequestHandler):
