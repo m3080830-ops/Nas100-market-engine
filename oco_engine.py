@@ -2,7 +2,7 @@
 import json, os, sqlite3, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
-SYMBOLS = ("NAS100_USDT", "XAU_USDT")
+SYMBOLS = ("NAS100_USDT",)
 BASE = "https://contract.mexc.com/api/v1/contract"
 DB_PATH = os.environ.get("OCO_DB_PATH", "./data/oco_history.sqlite3")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "10"))
