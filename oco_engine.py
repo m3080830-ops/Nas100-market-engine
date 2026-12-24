@@ -169,9 +169,11 @@ def process(symbol, m1, m5):
                 log(symbol,"PAPER_ENTRY",fill,direction=direction,initial_sl=rg["mid"])
                 s["oco"]=None
         pos=s["position"]
-        if pos:
-            # Check the SL that was active during this candle BEFORE confirming a new swing.
-            # A swing confirmed at this close becomes effective only on the next M1 candle.
+        if pos and last["time"] > pos["entry_bar_time"]:
+            # The entry candle cannot also be used to claim an SL sequence from OHLC alone.
+            # Start stop evaluation on the next fully closed M1 candle.
+            # Check the SL active during this candle BEFORE confirming a new swing;
+            # a newly confirmed swing becomes effective only on the next M1 candle.
             hit=(last["low"]<=pos["sl"]) if pos["direction"]=="LONG" else (last["high"]>=pos["sl"])
             if hit:
                 exit_price=pos["sl"]
