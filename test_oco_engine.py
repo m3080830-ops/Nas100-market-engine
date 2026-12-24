@@ -72,9 +72,10 @@ class OcoRangeTests(unittest.TestCase):
         s=e.STATE[self.sym]
         rg={"key":"reject-me","high":110.0,"low":90.0,"mid":100.0,
             "formed_at":1000,"status":"WAIT_MIDPOINT"}
-        s.update({"range":rg,"last_range_key":"reject-me"})
+        m5=bars()
+        s.update({"range":rg,"last_range_key":e.detect_range(m5)["key"]})
         m1=[{"time":1000,"open":105,"high":111,"low":103,"close":109,"volume":1}]
-        e.process(self.sym,m1,bars())
+        e.process(self.sym,m1,m5)
         self.assertIsNone(s["range"]); self.assertIsNone(s["oco"])
         self.assertIn("REJECT_BEFORE_MIDPOINT",self.events())
 
