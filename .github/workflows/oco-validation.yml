@@ -1,0 +1,20 @@
+name: OCO Variant A validation
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+  pull_request:
+    branches:
+      - research/live-oco-mexc
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python
+        run: python -m compileall -q oco_engine.py oco_app.py test_oco_engine.py
+      - name: Run strategy unit tests
+        run: python -m unittest -v test_oco_engine
