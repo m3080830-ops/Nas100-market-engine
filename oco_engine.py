@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 SYMBOLS = ("NAS100_USDT",)
-BASE = "[https://contract.mexc.com/api/v1/contract](https://contract.mexc.com/api/v1/contract)"
+BASE = "https://contract.mexc.com/api/v1/contract"
 DB_PATH = os.environ.get("OCO_DB_PATH", "./data/oco_history.sqlite3")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "10"))
 MIN_RANGE_PCT = 0.003
