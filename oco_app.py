@@ -27,8 +27,15 @@ def page():
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/health":
-            body=json.dumps({"status":"ok","symbols":engine.snapshot()}).encode()
-            self.send_response(200); self.send_header("Content-Type","application/json"); self.end_headers(); self.wfile.write(body); return
+            snap=engine.snapshot()
+            healthy=bool(snap) and all(v.get("health")=="OK" for v in snap.values())
+            body=json.dumps({"status":"ok" if healthy else "degraded","symbols":snap}).encode()
+            self.send_response(200 if healthy else 503)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path=="/api/state":
             body=json.dumps(engine.snapshot()).encode()
             self.send_response(200); self.send_header("Content-Type","application/json"); self.end_headers(); self.wfile.write(body); return
