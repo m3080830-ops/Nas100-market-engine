@@ -48,13 +48,15 @@ def request_json(url):
 
 def contract(symbol):
     # Contract metadata is checked on every process start. Fail closed if status is unclear.
-    obj=request_json(f"{BASE}/detail/{symbol}")
+    obj=request_json(f"{BASE}/detail?{urllib.parse.urlencode({'symbol':symbol})}")
     d=obj.get("data") if isinstance(obj,dict) else None
-    if isinstance(d,list): d=d[0] if d else None
-    if not isinstance(d,dict): raise RuntimeError(f"Unrecognized contract metadata for {symbol}: {str(obj)[:250]}")
-    status=d.get("state", d.get("status"))
-    if status is not None and str(status).lower() not in ("0","1","enabled","online","true"):
-        raise RuntimeError(f"{symbol} not active (status={status})")
+    if isinstance(d,list): d=next((x for x in d if x.get("symbol")==symbol),None)
+    if not isinstance(d,dict) or d.get("symbol")!=symbol:
+        raise RuntimeError(f"Contract metadata missing or mismatched for {symbol}: {str(obj)[:250]}")
+    status=d.get("state")
+    # MEXC state 0 is enabled; delivery/offline/paused states are rejected.
+    if status is None or int(status)!=0:
+        raise RuntimeError(f"{symbol} is not enabled (state={status})")
     return d
 
 def fetch(symbol, interval, limit=500):
