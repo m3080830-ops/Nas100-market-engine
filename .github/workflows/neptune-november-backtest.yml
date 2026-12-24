@@ -1,0 +1,25 @@
+name: Neptune Variant A November 2026 backtest
+on:
+  workflow_dispatch:
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/live-oco-mexc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MEXC NAS100 candles
+        run: python download_mexc_november.py
+      - name: Run Variant A historical replay
+        run: python backtest_variant_a.py
+      - name: Upload raw candles and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: neptune-variant-a-nas100-2026-11-01-to-11-15
+          path: |
+            backtest_data/*.csv
+            backtest_results/report.json
+            backtest_results/trades.csv
