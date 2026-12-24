@@ -37,7 +37,7 @@ gcloud run deploy neptune-nas100-variant-a \
   --memory 512Mi \
   --timeout 300 \
   --no-cpu-throttling \
-  --set-env-vars SYMBOL=NAS100_USDT,POLL_SECONDS=10,OCO_DB_PATH=/tmp/oco_history.sqlite3
+  --set-env-vars POLL_SECONDS=10,OCO_DB_PATH=/tmp/oco_history.sqlite3
 ```
 
 Replace `YOUR_REGION` with the Cloud Run region selected for the project.
@@ -57,13 +57,21 @@ Open the printed HTTPS URL in a browser to view the dashboard.
 
 ## Stop / rollback
 
-To stop serving traffic:
+To switch traffic to the latest revision:
 
 ```bash
 gcloud run services update-traffic neptune-nas100-variant-a --region YOUR_REGION --to-latest
 ```
 
-For a full stop, delete the service only after confirming the service name and region:
+To roll traffic back to a specific revision, use `--to-revisions` with the
+intended revision name and traffic percentage. For example:
+
+```bash
+gcloud run services update-traffic neptune-nas100-variant-a --region YOUR_REGION --to-revisions REVISION_NAME=100
+```
+
+To stop the service entirely, delete it only after confirming the service name
+and region:
 
 ```bash
 gcloud run services delete neptune-nas100-variant-a --region YOUR_REGION
