@@ -1,0 +1,1 @@
+# Neptune Variant A currently uses only the Python 3.11 standard library.
