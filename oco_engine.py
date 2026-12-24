@@ -16,7 +16,10 @@ POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "10"))
 MIN_RANGE_PCT = 0.003
 PIVOT_LEFT = PIVOT_RIGHT = 2
 RANGE_BARS = 8
-TRAIL_LEFT = TRAIL_RIGHT = 3
+TRAIL_LEFT = int(os.environ.get("TRAIL_LEFT", "2"))
+TRAIL_RIGHT = int(os.environ.get("TRAIL_RIGHT", "2"))
+TP_R_MULTIPLE = float(os.environ.get("TP_R_MULTIPLE", "0.5"))
+ENGINE_VARIANT = os.environ.get("ENGINE_VARIANT", "A")
 LOCK = threading.RLock()
 
 
@@ -299,15 +302,29 @@ def process(symbol, m1, m5):
                     "last_swing_idx": -1,
                     "entry_bar_time": last["time"],
                 }
-                log(symbol, "PAPER_ENTRY", fill, direction=direction, initial_sl=rg["mid"])
+                log(symbol, "PAPER_ENTRY", fill, direction=direction, initial_sl=rg["mid"], variant=ENGINE_VARIANT)
                 s["oco"] = None
 
         pos = s["position"]
         if pos and last["time"] > pos["entry_bar_time"]:
-            hit = (last["low"] <= pos["sl"]) if pos["direction"] == "LONG" else (last["high"] >= pos["sl"])
-            if hit:
-                exit_price = pos["sl"]
-                risk = abs(pos["entry"] - pos["initial_sl"])
+            # SL has priority if the same candle also reaches the R-based TP.
+            hit_sl = (last["low"] <= pos["sl"]) if pos["direction"] == "LONG" else (last["high"] >= pos["sl"])
+            exit_reason = "SL" if hit_sl else None
+            exit_price = pos["sl"] if hit_sl else None
+
+            risk = abs(pos["entry"] - pos["initial_sl"])
+            if not hit_sl and TP_R_MULTIPLE > 0 and risk > 0:
+                tp_price = (
+                    pos["entry"] + risk * TP_R_MULTIPLE
+                    if pos["direction"] == "LONG"
+                    else pos["entry"] - risk * TP_R_MULTIPLE
+                )
+                hit_tp = (last["high"] >= tp_price) if pos["direction"] == "LONG" else (last["low"] <= tp_price)
+                if hit_tp:
+                    exit_price = tp_price
+                    exit_reason = "TP_05R" if TP_R_MULTIPLE == 0.5 else f"TP_{TP_R_MULTIPLE}"
+
+            if exit_reason:
                 pnl = (exit_price - pos["entry"]) if pos["direction"] == "LONG" else (pos["entry"] - exit_price)
                 rr = pnl / risk if risk else None
                 c = db()
@@ -326,7 +343,7 @@ def process(symbol, m1, m5):
                             exit_price,
                             pos["initial_sl"],
                             pos["sl"],
-                            "SL",
+                            exit_reason,
                             pnl,
                             rr,
                             pos["range_high"],
@@ -337,7 +354,10 @@ def process(symbol, m1, m5):
                     c.commit()
                 finally:
                     c.close()
-                log(symbol, "PAPER_EXIT_SL", exit_price, direction=pos["direction"], pnl_points=pnl, r_multiple=rr)
+                if exit_reason == "SL":
+                    log(symbol, "PAPER_EXIT_SL", exit_price, direction=pos["direction"], pnl_points=pnl, r_multiple=rr)
+                else:
+                    log(symbol, "PAPER_EXIT_TP", exit_price, direction=pos["direction"], pnl_points=pnl, r_multiple=rr, exit_reason=exit_reason)
                 s["position"] = None
                 s["range"] = None
             else:
