@@ -1,5 +1,6 @@
 """Paper OCO Variant A engine. Public MEXC data only; never submits orders."""
 import json, os, sqlite3, threading, time, urllib.parse, urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 SYMBOLS = ("NAS100_USDT",)
@@ -24,8 +25,22 @@ def db():
     c.row_factory = sqlite3.Row
     return c
 
+@contextmanager
+def connection():
+    conn = db()
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 def init_db():
-    with db() as c:
+    with connection() as c:
+        c.execute("PRAGMA journal_mode=WAL")
         c.execute("""CREATE TABLE IF NOT EXISTS trades(
           id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, direction TEXT NOT NULL,
           opened_at TEXT NOT NULL, closed_at TEXT NOT NULL, entry REAL NOT NULL, exit REAL NOT NULL,
@@ -37,7 +52,7 @@ def init_db():
           event TEXT NOT NULL, price REAL, details TEXT NOT NULL)""")
 
 def log(symbol, event, price=None, **details):
-    with db() as c:
+    with connection() as c:
         c.execute("INSERT INTO events(ts,symbol,event,price,details) VALUES(?,?,?,?,?)",
                   (now(), symbol, event, price, json.dumps(details)))
 
@@ -137,6 +152,8 @@ def process(symbol, m1, m5):
         s["m1"],s["m5"]=m1,m5
         if not m1 or not m5: return
         last=m1[-1]
+        s["last_m1"] = last["time"]
+        s["last_m5"] = m5[-1]["time"]
         # Refresh range only while no OCO or open position exists.
         if s["position"] is None and s["oco"] is None:
             nr=detect_range(m5, s.get("last_range_key"))
@@ -152,14 +169,23 @@ def process(symbol, m1, m5):
                 log(symbol,"OCO_ARMED",rg["mid"],buy_stop=rg["high"],sell_stop=rg["low"])
             elif rg["status"]=="WAIT_MIDPOINT" and last["time"]>=rg["formed_at"] and (
                 last["high"]>=rg["high"] or last["low"]<=rg["low"]):
-                rg["status"]="REJECTED"; log(symbol,"REJECT_BEFORE_MIDPOINT",last["close"])
+                rg["status"]="REJECTED"
+                log(symbol,"REJECT_BEFORE_MIDPOINT",last["close"],range_key=rg.get("key"))
+                # Release this cycle; last_range_key prevents the same candidate
+                # from being armed repeatedly.
+                s["range"] = None
+                s["oco"] = None
         if s["oco"] and s["position"] is None and last["time"]>s["oco"]["armed_at"]:
             o=s["oco"]; direction=None; fill=None
             hit_long=last["high"]>=o["buy_stop"]; hit_short=last["low"]<=o["sell_stop"]
             if hit_long and hit_short:
                 # Intrabar order is unknowable from OHLC; reject ambiguous bar, do not invent sequence.
-                log(symbol,"AMBIGUOUS_DUAL_BOUNDARY_BAR",last["close"]); s["oco"]=None
-                if rg: rg["status"]="AMBIGUOUS"
+                log(symbol,"AMBIGUOUS_DUAL_BOUNDARY_BAR",last["close"],
+                    range_key=rg.get("key") if rg else None)
+                if rg:
+                    rg["status"]="AMBIGUOUS"
+                s["oco"] = None
+                s["range"] = None
             elif hit_long: direction,fill="LONG",o["buy_stop"]
             elif hit_short: direction,fill="SHORT",o["sell_stop"]
             if direction:
@@ -180,7 +206,7 @@ def process(symbol, m1, m5):
                 risk=abs(pos["entry"]-pos["initial_sl"])
                 pnl=(exit_price-pos["entry"]) if pos["direction"]=="LONG" else (pos["entry"]-exit_price)
                 rr=pnl/risk if risk else None
-                with db() as c:
+                with connection() as c:
                     c.execute("""INSERT INTO trades(symbol,direction,opened_at,closed_at,entry,exit,initial_sl,final_sl,
                       exit_reason,pnl_points,r_multiple,range_high,range_low,details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (symbol,pos["direction"],pos["opened_at"],now(),pos["entry"],exit_price,pos["initial_sl"],
@@ -230,8 +256,13 @@ def run():
                         # M5 state advances only with bars closed by this M1 timestamp.
                         hist5=[x for x in m5 if x["time"]+300<=bar["time"]+60]
                         process(sym,hist[-500:],hist5[-500:])
+                        # Advance only after successful processing to avoid replay.
+                        with LOCK:
+                            s["last_m1"] = bar["time"]
+                            if hist5:
+                                s["last_m5"] = hist5[-1]["time"]
                     with LOCK:
-                        s["last_m1"]=m1[-1]["time"]; s["last_m5"]=m5[-1]["time"]; s["health"]="OK"; s["last_error"]=None
+                        s["health"]="OK"; s["last_error"]=None
             except Exception as e:
                 with LOCK: STATE[sym]["health"]="ERROR"; STATE[sym]["last_error"]=str(e)
                 log(sym,"DATA_ERROR",None,error=str(e))
