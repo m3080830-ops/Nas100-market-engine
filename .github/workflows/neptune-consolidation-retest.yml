@@ -1,0 +1,38 @@
+name: Neptune consolidation retest MEXC backtest
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - 'backtest_consolidation_retest.py'
+      - 'download_mexc_november.py'
+      - '.github/workflows/neptune-consolidation-retest.yml'
+  workflow_dispatch:
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      START_UTC: "2026-12-11T00:00:00Z"
+      END_UTC: "2026-12-18T00:00:00Z"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/live-oco-mexc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MEXC M1 M5 M15 with warmup
+        run: python download_mexc_november.py
+      - name: Run consolidation breakout retest variants
+        run: python backtest_consolidation_retest.py
+      - name: Upload MEXC data and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neptune-consolidation-retest-mexc-2026-12-11-to-18
+          path: |
+            backtest_data/*.csv
+            backtest_data/download_status.json
+            backtest_results/consolidation_retest_report.json
+            backtest_results/consolidation_retest_trades.csv
