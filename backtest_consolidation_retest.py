@@ -115,7 +115,7 @@ def run_variant(m1, m15, sl_mode, tp_r):
                     break
             active = None
         state = "SCANNING"
-    for bar in m1:
+    for bar in (x for x in m1 if START <= x["time"] < END):
         t=bar["time"]; close_ts=t+60
         # Confirm range from the last eight fully closed M15 bars, no current partial bar.
         closed_count = 0
