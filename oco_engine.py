@@ -246,21 +246,31 @@ def detect_range(m15, last_range_key=None):
 
 
 def swing_trailing(m1, pos):
+    """Update trailing SL from the newest confirmed M1 pivot.
+
+    Identify processed pivots by their candle timestamp, never by their array
+    index: the live engine passes a rolling 500-candle window, so pivot indexes
+    shift/repeat as old candles fall out of that window.
+    """
     ps = pivots(m1, TRAIL_LEFT, TRAIL_RIGHT)
     if not ps:
         return
     newest_confirmed = len(m1) - 1
+    last_swing_time = pos.get("last_swing_time")
     for typ, idx, price in ps:
-        if idx + TRAIL_RIGHT != newest_confirmed or idx <= pos.get("last_swing_idx", -1):
+        swing_time = m1[idx]["time"]
+        if idx + TRAIL_RIGHT != newest_confirmed or (
+            last_swing_time is not None and swing_time <= last_swing_time
+        ):
             continue
         if pos["direction"] == "LONG" and typ == "L" and price > pos["sl"]:
             pos["sl"] = price
-            pos["last_swing_idx"] = idx
-            log(pos["symbol"], "TRAIL_UPDATE", price, direction="LONG", swing_time=m1[idx]["time"])
+            pos["last_swing_time"] = swing_time
+            log(pos["symbol"], "TRAIL_UPDATE", price, direction="LONG", swing_time=swing_time)
         elif pos["direction"] == "SHORT" and typ == "H" and price < pos["sl"]:
             pos["sl"] = price
-            pos["last_swing_idx"] = idx
-            log(pos["symbol"], "TRAIL_UPDATE", price, direction="SHORT", swing_time=m1[idx]["time"])
+            pos["last_swing_time"] = swing_time
+            log(pos["symbol"], "TRAIL_UPDATE", price, direction="SHORT", swing_time=swing_time)
 
 
 def process(symbol, m1, m15):
@@ -336,7 +346,7 @@ def process(symbol, m1, m15):
                     "opened_at": now(),
                     "range_high": o["range_high"],
                     "range_low": o["range_low"],
-                    "last_swing_idx": -1,
+                    "last_swing_time": None,
                     "entry_bar_time": last["time"],
                     "mfe_points": 0.0,
                     "trail_activated": False,
