@@ -1,4 +1,4 @@
-name: Neptune Variant A custom UTC window replay
+name: Neptune MEXC current vs M15 N12 comparison
 on:
   push:
     branches:
@@ -7,6 +7,7 @@ on:
       - '.github/workflows/neptune-november-backtest.yml'
       - 'download_mexc_november.py'
       - 'backtest_variant_a.py'
+      - 'compare_mexc_variants.py'
       - 'oco_engine.py'
   workflow_dispatch:
 jobs:
@@ -14,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      START_UTC: "2026-12-24T23:00:00Z"
-      END_UTC: "2026-12-25T09:00:00Z"
+      START_UTC: "2026-12-11T00:00:00Z"
+      END_UTC: "2026-12-18T00:00:00Z"
       TRAIL_LEFT: "2"
       TRAIL_RIGHT: "2"
       TP_R_MULTIPLE: "0.5"
@@ -29,15 +30,18 @@ jobs:
           python-version: "3.11"
       - name: Download exact MEXC NAS100 window
         run: python download_mexc_november.py
-      - name: Replay deployed Variant A engine logic
-        run: python backtest_variant_a.py
+      - name: Compare deployed M5 engine vs research M15 N12 variant
+        run: python compare_mexc_variants.py
       - name: Upload source candles and replay report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neptune-nas100-variant-a-2026-12-24-2300-to-2026-12-25-0900-utc
+          name: neptune-mexc-compare-2026-12-11-to-2026-12-18
           path: |
             backtest_data/*.csv
             backtest_data/download_status.json
+            backtest_results/comparison.json
+            backtest_results/current_trades.csv
+            backtest_results/better_trades.csv
             backtest_results/report.json
             backtest_results/trades.csv
