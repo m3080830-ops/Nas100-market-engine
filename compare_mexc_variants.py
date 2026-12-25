@@ -111,7 +111,7 @@ def run_better():
             active=None;ev("EXPIRED")
         if active and close_ts>active["formed_at"]:
             if bar["low"]<=active["mid"]<=bar["high"]:
-                armed={"high":active["high"],"low":active["low"],"armed_at":bar["time"]}
+                armed={"high":active["high"],"low":active["low"],"mid":active["mid"],"armed_at":bar["time"]}
                 ev("OCO_ARMED")
             elif bar["high"]>=active["high"] or bar["low"]<=active["low"]:
                 active=None;ev("REJECT_BEFORE_MIDPOINT")
@@ -121,8 +121,8 @@ def run_better():
                 ev("AMBIGUOUS_DUAL_BOUNDARY_BAR");armed=None;active=None
             elif hitL or hitS:
                 direction="LONG" if hitL else "SHORT"; entry=armed["high"] if hitL else armed["low"]
-                pos={"direction":direction,"entry":entry,"sl":active["mid"],"initial_sl":active["mid"],
-                  "entry_time":bar["time"],"range_high":active["high"],"range_low":active["low"],"mfe":0.0}
+                pos={"direction":direction,"entry":entry,"sl":armed["mid"],"initial_sl":armed["mid"],
+                  "entry_time":bar["time"],"range_high":armed["high"],"range_low":armed["low"],"mfe":0.0}
                 armed=None;active=None;last_swing_idx=-1;ev("PAPER_ENTRY")
         if pos and bar["time"]>pos["entry_time"]:
             risk=abs(pos["entry"]-pos["initial_sl"])
