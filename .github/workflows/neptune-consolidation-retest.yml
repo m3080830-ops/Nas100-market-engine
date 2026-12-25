@@ -1,4 +1,4 @@
-name: Neptune consolidation retest MEXC backtest
+name: Neptune consolidation retest MEXC backtest (v2)
 on:
   push:
     branches:
