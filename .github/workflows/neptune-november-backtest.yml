@@ -4,10 +4,7 @@ on:
     branches:
       - research/live-oco-mexc
     paths:
-      - '.github/workflows/neptune-november-backtest.yml'
-      - 'download_mexc_november.py'
-      - 'backtest_variant_a.py'
-      - 'oco_engine.py'
+      - '.github/workflows/__temporary_manual_only_placeholder__'
   workflow_dispatch:
 jobs:
   backtest:
