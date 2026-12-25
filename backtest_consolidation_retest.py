@@ -154,13 +154,13 @@ def run_variant(m1, m15, sl_mode, tp_r):
                         failed += 1; finalize_range("FAILED_RETEST")
                     elif bar["low"] <= active["high"] + tol and bar["close"] > active["high"]:
                         pending_entry = {"direction":"LONG","range":active.copy(),"confirm_bar":t}
-                        success += 1; state="ENTRY_NEXT_BAR"
+                        success += 1; finalize_range("RETEST_CONFIRMED"); state="ENTRY_NEXT_BAR"
                 else:
                     if bar["high"] >= active["mid"]:
                         failed += 1; active["final_state"]="FAILED_RETEST"; active=None; state="SCANNING"
                     elif bar["high"] >= active["low"] - tol and bar["close"] < active["low"]:
                         pending_entry = {"direction":"SHORT","range":active.copy(),"confirm_bar":t}
-                        success += 1; state="ENTRY_NEXT_BAR"
+                        success += 1; finalize_range("RETEST_CONFIRMED"); state="ENTRY_NEXT_BAR"
         # Entry is on the next M1 candle, never the retest confirmation candle.
         if pending_entry and t > pending_entry["confirm_bar"] and pos is None:
             r = pending_entry["range"]; direction = pending_entry["direction"]
