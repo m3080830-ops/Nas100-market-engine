@@ -104,7 +104,17 @@ def run_variant(m1, m15, sl_mode, tp_r):
     ranges=[]; active=None; state="SCANNING"; breakout_count=success=failed=ambiguous=0
     trades=[]; pos=None; pending_entry=None; last_m15_seen=None; cons_durations=[]
     range_start_idx=0; last_pivot_idx=-1
-    m15_by_close = {b["time"] + RANGE_SECONDS: i for i,b in enumerate(m15)}
+    def finalize_range(reason):
+        nonlocal active, state
+        if active is not None:
+            active["final_state"] = reason
+            for saved in reversed(ranges):
+                if saved["key"] == active["key"]:
+                    saved["duration_bars"] = active["duration_bars"]
+                    saved["final_state"] = reason
+                    break
+            active = None
+        state = "SCANNING"
     for bar in m1:
         t=bar["time"]; close_ts=t+60
         # Confirm range from the last eight fully closed M15 bars, no current partial bar.
@@ -129,7 +139,7 @@ def run_variant(m1, m15, sl_mode, tp_r):
             hit_hi = bar["high"] >= active["high"] + buf
             hit_lo = bar["low"] <= active["low"] - buf
             if hit_hi and hit_lo:
-                ambiguous += 1; active["final_state"]="AMBIGUOUS"; active=None; state="SCANNING"
+                ambiguous += 1; finalize_range("AMBIGUOUS")
             elif state == "CONSOLIDATION_CONFIRMED":
                 if hit_hi:
                     breakout_count += 1; active["breakout"]="HIGH"; active["breakout_at"]=t
@@ -141,7 +151,7 @@ def run_variant(m1, m15, sl_mode, tp_r):
                 tol = active["mid"] * RETEST_TOL_PCT
                 if state == "WAITING_RETEST_HIGH":
                     if bar["low"] <= active["mid"]:
-                        failed += 1; active["final_state"]="FAILED_RETEST"; active=None; state="SCANNING"
+                        failed += 1; finalize_range("FAILED_RETEST")
                     elif bar["low"] <= active["high"] + tol and bar["close"] > active["high"]:
                         pending_entry = {"direction":"LONG","range":active.copy(),"confirm_bar":t}
                         success += 1; state="ENTRY_NEXT_BAR"
@@ -168,7 +178,7 @@ def run_variant(m1, m15, sl_mode, tp_r):
             pos["mfe"]=max(pos["mfe"],favorable)
             sl_hit=(bar["low"]<=pos["sl"]) if pos["direction"]=="LONG" else (bar["high"]>=pos["sl"])
             tp_price=pos["entry"] + (tp_r*risk if pos["direction"]=="LONG" else -tp_r*risk) if tp_r is not None else None
-            tp_hit=(bar["high"]>=tp_price) if pos["direction"]=="LONG" else (bar["low"]<=tp_price) if tp_price is not None else False
+            tp_hit = False if tp_price is None else ((bar["high"] >= tp_price) if pos["direction"]=="LONG" else (bar["low"] <= tp_price))
             # Conservative OHLC ordering: stop takes priority if SL and TP touched in same candle.
             reason=None; exitp=None
             if sl_hit: reason="SL"; exitp=pos["sl"]
