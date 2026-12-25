@@ -1,0 +1,39 @@
+name: Neptune M15 structural swing replay
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - 'oco_engine.py'
+      - 'download_mexc_november.py'
+      - 'backtest_m15_live_replay.py'
+      - '.github/workflows/neptune-m15-live-replay.yml'
+  workflow_dispatch:
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      START_UTC: "2026-12-11T00:00:00Z"
+      END_UTC: "2026-12-18T00:00:00Z"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/live-oco-mexc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MEXC M1 M5 M15 plus warmup
+        run: python download_mexc_november.py
+      - name: Replay actual M15 structural engine
+        run: python backtest_m15_live_replay.py
+      - name: Upload MEXC data and replay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neptune-m15-structural-replay-2026-12-11-to-18
+          path: |
+            backtest_data/*.csv
+            backtest_data/download_status.json
+            backtest_results/m15_live_replay.json
+            backtest_results/m15_live_trades.csv
