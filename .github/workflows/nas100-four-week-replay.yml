@@ -1,0 +1,71 @@
+name: NAS100 four-week historical replay
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - backtest_nas100_four_weeks.py
+      - .github/workflows/nas100-four-week-replay.yml
+      - oco_engine.py
+  workflow_dispatch:
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MEXC NAS100 M1 and M15 data for four windows
+        run: |
+          python - <<'PY'
+          import csv,json,time,urllib.parse,urllib.request
+          from pathlib import Path
+          from datetime import datetime,timezone
+          windows=[
+           ("nov_first","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z"),
+           ("nov_last","2026-11-24T00:00:00Z","2026-12-01T00:00:00Z"),
+           ("dec_first","2026-12-01T00:00:00Z","2026-12-08T00:00:00Z"),
+           ("dec_last","2026-12-18T00:00:00Z","2026-12-25T00:00:00Z"),
+          ]
+          base="https://contract.mexc.com/api/v1/contract/kline/NAS100_USDT"
+          Path("data").mkdir(exist_ok=True)
+          status={}
+          def ep(s):return int(datetime.fromisoformat(s.replace("Z","+00:00")).timestamp())
+          for name,ss,ee in windows:
+           start,end=ep(ss),ep(ee);status[name]={}
+           for interval,step in [("Min1",60),("Min15",900)]:
+            cursor=start-500*step; rows={}
+            while cursor<end:
+             stop=min(end,cursor+step*1800)
+             url=base+"?"+urllib.parse.urlencode({"interval":interval,"start":cursor,"end":stop})
+             req=urllib.request.Request(url,headers={"User-Agent":"NAS100-Historical-Replay/1.0"})
+             with urllib.request.urlopen(req,timeout=40) as resp: obj=json.loads(resp.read())
+             if not obj.get("success") or not isinstance(obj.get("data"),dict):raise RuntimeError(f"{name}/{interval}: {obj}")
+             d=obj["data"]; ts=d.get("time",[])
+             for i,t in enumerate(ts):
+              t=int(t)
+              if start-500*step<=t<end:
+               rows[t]={"time":t,"open":float(d["open"][i]),"high":float(d["high"][i]),"low":float(d["low"][i]),"close":float(d["close"][i]),"volume":float(d.get("vol",[0]*len(ts))[i])}
+             cursor=stop;time.sleep(.12)
+            arr=[rows[k] for k in sorted(rows)]
+            path=f"data/{name}_{interval.lower()}.csv"
+            with open(path,"w",newline="") as f:
+             w=csv.DictWriter(f,fieldnames=["time","open","high","low","close","volume"]);w.writeheader();w.writerows(arr)
+            inwin=sum(start<=x["time"]<end for x in arr);warm=sum(x["time"]<start for x in arr)
+            expected=(end-start)//step
+            status[name][interval]={"file":path,"candles_in_window":inwin,"expected":expected,"coverage_pct":round(100*inwin/expected,2),"warmup":warm,"first":arr[0]["time"] if arr else None,"last":arr[-1]["time"] if arr else None}
+          Path("data/download_status.json").write_text(json.dumps(status,indent=2))
+          print(json.dumps(status,indent=2))
+          PY
+      - name: Run exact engine replay
+        run: python backtest_nas100_four_weeks.py
+      - name: Upload report and raw data
+        uses: actions/upload-artifact@v4
+        with:
+          name: nas100-four-week-replay-2026
+          path: |
+            results/
+            data/
+          retention-days: 30
