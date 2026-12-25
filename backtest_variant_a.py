@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 START_UTC = os.environ.get("START_UTC", "2026-12-24T23:00:00Z")
-END_UTC = os.environ.get("END_UTC", "2026-12-25T02:00:00Z")
+END_UTC = os.environ.get("END_UTC", "2026-12-25T09:00:00Z")
 os.environ.setdefault("TRAIL_LEFT", "2")
 os.environ.setdefault("TRAIL_RIGHT", "2")
 os.environ.setdefault("TP_R_MULTIPLE", "0.5")
@@ -58,75 +58,48 @@ download_status_path = DATA / "download_status.json"
 download_status = json.loads(download_status_path.read_text()) if download_status_path.exists() else {}
 m1 = read("min1.csv")
 m5 = read("min5.csv")
-expected_m1 = list(range(START, END, 60))
-expected_m5 = list(range(START, END, 300))
-actual_m1 = {x["time"] for x in m1}
-actual_m5 = {x["time"] for x in m5}
-missing_m1 = [t for t in expected_m1 if t not in actual_m1]
-missing_m5 = [t for t in expected_m5 if t not in actual_m5]
-extra_m1 = sorted(actual_m1 - set(expected_m1))
-extra_m5 = sorted(actual_m5 - set(expected_m5))
-
-configuration = {
-    "engine_source": "oco_engine.py from research/live-oco-mexc",
-    "github_sha": os.environ.get("GITHUB_SHA"),
-    "engine_variant": e.ENGINE_VARIANT,
-    "trail_left": e.TRAIL_LEFT,
-    "trail_right": e.TRAIL_RIGHT,
-    "tp_r_multiple": e.TP_R_MULTIPLE,
-    "min_range_pct": e.MIN_RANGE_PCT,
-    "pivot_left": e.PIVOT_LEFT,
-    "pivot_right": e.PIVOT_RIGHT,
-    "range_bars": e.RANGE_BARS,
-    "poll_seconds": e.POLL_SECONDS,
-}
-complete = bool(m1 and m5 and not missing_m1 and not missing_m5 and not extra_m1 and not extra_m5)
+window_m1=[x for x in m1 if START<=x["time"]<END]
+window_m5=[x for x in m5 if START<=x["time"]<END]
+warm_m1=[x for x in m1 if x["time"]<START]
+warm_m5=[x for x in m5 if x["time"]<START]
+expected_m1=list(range(START,END,60)); expected_m5=list(range(START,END,300))
+actual_m1={x["time"] for x in window_m1}; actual_m5={x["time"] for x in window_m5}
+missing_m1=[t for t in expected_m1 if t not in actual_m1]; missing_m5=[t for t in expected_m5 if t not in actual_m5]
+extra_m1=sorted(actual_m1-set(expected_m1)); extra_m5=sorted(actual_m5-set(expected_m5))
+configuration={"engine_source":"oco_engine.py from research/live-oco-mexc","github_sha":os.environ.get("GITHUB_SHA"),
+"engine_variant":e.ENGINE_VARIANT,"trail_left":e.TRAIL_LEFT,"trail_right":e.TRAIL_RIGHT,"tp_r_multiple":e.TP_R_MULTIPLE,
+"min_range_pct":e.MIN_RANGE_PCT,"pivot_left":e.PIVOT_LEFT,"pivot_right":e.PIVOT_RIGHT,"range_bars":e.RANGE_BARS,
+"poll_seconds":e.POLL_SECONDS,"warmup_m1_candles":len(warm_m1),"warmup_m5_candles":len(warm_m5)}
+complete=bool(window_m1 and window_m5 and len(warm_m1)>=500 and len(warm_m5)>=500 and not missing_m1 and not missing_m5 and not extra_m1 and not extra_m5)
 if not complete:
-    status = "NO_DATA" if not m1 and not m5 else "INCOMPLETE_DATA"
     write_empty_trades()
-    save_report({
-        "status": status,
-        "symbol": "NAS100_USDT",
-        "period_utc": [START_UTC, END_UTC],
-        "period_end_exclusive": True,
-        "requested_m1_candles": len(expected_m1),
-        "received_m1_candles": len(m1),
-        "missing_m1_candles": len(missing_m1),
-        "requested_m5_candles": len(expected_m5),
-        "received_m5_candles": len(m5),
-        "missing_m5_candles": len(missing_m5),
-        "download_status": download_status,
-        "configuration": configuration,
-        "closed_trades": 0,
-        "note": "Replay intentionally not run: exact full-window closed-candle coverage is required; no candles were fabricated or forward-filled."
-    })
+    save_report({"status":"NO_DATA" if not window_m1 and not window_m5 else "INCOMPLETE_DATA","symbol":"NAS100_USDT",
+    "period_utc":[START_UTC,END_UTC],"requested_m1_candles":len(expected_m1),"received_m1_candles":len(window_m1),
+    "missing_m1_candles":len(missing_m1),"requested_m5_candles":len(expected_m5),"received_m5_candles":len(window_m5),
+    "missing_m5_candles":len(missing_m5),"warmup_m1":len(warm_m1),"warmup_m5":len(warm_m5),
+    "download_status":download_status,"configuration":configuration,"closed_trades":0,
+    "note":"Replay stopped: complete window data and 500 prior closed candles required."})
     raise SystemExit(0)
 
 e.init_db()
 state = e.STATE["NAS100_USDT"]
-state.update({
-    "m1": [], "m5": [], "range": None, "oco": None, "position": None,
-    "last_m1": None, "last_m5": None, "last_range_key": None,
-    "health": "OK", "last_error": None,
-})
-
-# Replay only fully closed M1 bars; M5 history is exposed only after each M5 bar closes.
-for i, bar in enumerate(m1):
-    close_ts = bar["time"] + 60
-    history1 = m1[:i + 1]
-    history5 = [x for x in m5 if x["time"] + 300 <= close_ts]
-    if len(history5) < 12:
-        continue
-    e.now = lambda ts=close_ts: datetime.fromtimestamp(ts, timezone.utc).isoformat().replace("+00:00", "Z")
-    e.process("NAS100_USDT", history1[-500:], history5[-500:])
-    state["last_m1"] = bar["time"]
-    state["last_m5"] = history5[-1]["time"]
+state.update({"m1":warm_m1[-500:],"m5":warm_m5[-500:],"range":None,"oco":None,"position":None,
+"last_m1":warm_m1[-1]["time"],"last_m5":warm_m5[-1]["time"],"last_range_key":None,"health":"OK","last_error":None})
+# Cloud Run bootstrap equivalent: seed with prior closed candles; process only new bars in requested window.
+for bar in window_m1:
+    close_ts=bar["time"]+60
+    history1=[x for x in m1 if x["time"]<=bar["time"]]
+    history5=[x for x in m5 if x["time"]+300<=close_ts]
+    e.now=lambda ts=close_ts: datetime.fromtimestamp(ts,timezone.utc).isoformat().replace("+00:00","Z")
+    e.process("NAS100_USDT",history1[-500:],history5[-500:])
+    state["last_m1"]=bar["time"]
+    if history5: state["last_m5"]=history5[-1]["time"]
 
 with e.db() as connection:
-    trades = [dict(x) for x in connection.execute("SELECT * FROM trades ORDER BY id")]
-    events = [dict(x) for x in connection.execute("SELECT * FROM events ORDER BY id")]
-    open_position = state["position"]
-    open_oco = state["oco"]
+    trades=[dict(x) for x in connection.execute("SELECT * FROM trades ORDER BY id")]
+    events=[dict(x) for x in connection.execute("SELECT * FROM events ORDER BY id")]
+    open_position=state["position"]; open_oco=state["oco"]
+
 
 closed = len(trades)
 wins = sum(t["pnl_points"] > 0 for t in trades)
