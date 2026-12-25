@@ -279,8 +279,11 @@ def process(symbol, m1, m15):
                 log(symbol, "RANGE_DETECTED", nr["mid"], **nr)
 
         rg = s["range"]
-        if rg and last["time"] + 60 >= rg.get("expires_at", float("inf")):
+        if rg and s["position"] is None and last["time"] + 60 >= rg.get("expires_at", float("inf")):
             log(symbol, "RANGE_EXPIRED", last["close"], range_key=rg["key"])
+            if s["oco"] is not None:
+                log(symbol, "OCO_EXPIRED", last["close"], range_key=rg["key"])
+                s["oco"] = None
             s["range"] = None
             rg = None
 
@@ -292,7 +295,12 @@ def process(symbol, m1, m15):
             if rg["status"] == "WAIT_MIDPOINT" and last["time"] >= rg["formed_at"] and last["low"] <= rg["mid"] <= last["high"]:
                 rg["status"] = "ARMED"
                 rg["armed_at"] = last["time"]
-                s["oco"] = {"buy_stop": rg["high"], "sell_stop": rg["low"], "armed_at": last["time"]}
+                s["oco"] = {
+                    "buy_stop": rg["high"], "sell_stop": rg["low"],
+                    "mid": rg["mid"], "range_high": rg["high"], "range_low": rg["low"],
+                    "expires_at": rg["expires_at"], "range_key": rg["key"],
+                    "armed_at": last["time"],
+                }
                 log(symbol, "OCO_ARMED", rg["mid"], buy_stop=rg["high"], sell_stop=rg["low"])
             elif rg["status"] == "WAIT_MIDPOINT" and last["time"] >= rg["formed_at"] and (
                 last["high"] >= rg["high"] or last["low"] <= rg["low"]
@@ -323,11 +331,11 @@ def process(symbol, m1, m15):
                     "symbol": symbol,
                     "direction": direction,
                     "entry": fill,
-                    "sl": rg["mid"],
-                    "initial_sl": rg["mid"],
+                    "sl": o["mid"],
+                    "initial_sl": o["mid"],
                     "opened_at": now(),
-                    "range_high": rg["high"],
-                    "range_low": rg["low"],
+                    "range_high": o["range_high"],
+                    "range_low": o["range_low"],
                     "last_swing_idx": -1,
                     "entry_bar_time": last["time"],
                     "mfe_points": 0.0,
