@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 10
     env:
       START_UTC: "2026-12-24T23:00:00Z"
-      END_UTC: "2026-12-25T02:00:00Z"
+      END_UTC: "2026-12-25T09:00:00Z"
       TRAIL_LEFT: "2"
       TRAIL_RIGHT: "2"
       TP_R_MULTIPLE: "0.5"
@@ -35,7 +35,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neptune-nas100-variant-a-2026-12-24-2300-to-2026-12-25-0200-utc
+          name: neptune-nas100-variant-a-2026-12-24-2300-to-2026-12-25-0900-utc
           path: |
             backtest_data/*.csv
             backtest_data/download_status.json
