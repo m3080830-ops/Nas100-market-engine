@@ -43,7 +43,7 @@ def get(interval,step):
         "first_utc":result[0]["timestamp_utc"] if result else None,"last_utc":result[-1]["timestamp_utc"] if result else None}
 if __name__=="__main__":
     status={"symbol":SYMBOL,"period_utc":[START_ISO,END_ISO],"warmup_bars":500,"results":{},"errors":{}}
-    for interval,step in (("Min1",60),("Min5",300)):
+    for interval,step in (("Min1",60),("Min5",300),("Min15",900)):
         try: status["results"][interval]=get(interval,step)
         except Exception as exc:
             status["errors"][interval]=f"{type(exc).__name__}: {exc}"
