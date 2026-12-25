@@ -32,7 +32,7 @@ def get(interval,step):
                     "volume":float(vol[i]) if i<len(vol) else 0.0}
         cursor=stop; time.sleep(.12)
     result=[rows[k] for k in sorted(rows)]
-    path=OUT+Path(f"/{interval.lower()}.csv")
+    path=OUT / f"{interval.lower()}.csv"
     with path.open("w",newline="") as f:
         w=csv.DictWriter(f,fieldnames=["timestamp_utc","time","open","high","low","close","volume"]); w.writeheader(); w.writerows(result)
     window=[x for x in result if START<=x["time"]<END]
