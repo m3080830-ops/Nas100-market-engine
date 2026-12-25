@@ -13,13 +13,19 @@ SYMBOLS = ("NAS100_USDT",)
 BASE = "https://contract.mexc.com/api/v1/contract"
 DB_PATH = os.environ.get("OCO_DB_PATH", "./data/oco_history.sqlite3")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "10"))
-MIN_RANGE_PCT = 0.003
+# Research strategy promoted on the research branch only; UI and deployment files stay untouched.
+RANGE_TIMEFRAME = "Min15"
+RANGE_BARS = 12
+MIN_RANGE_PCT = 0.005
+MAX_RANGE_PCT = 0.015
+RANGE_TTL_BARS = 16
 PIVOT_LEFT = PIVOT_RIGHT = 2
-RANGE_BARS = 8
 TRAIL_LEFT = int(os.environ.get("TRAIL_LEFT", "2"))
 TRAIL_RIGHT = int(os.environ.get("TRAIL_RIGHT", "2"))
-TP_R_MULTIPLE = float(os.environ.get("TP_R_MULTIPLE", "0.5"))
-ENGINE_VARIANT = os.environ.get("ENGINE_VARIANT", "A")
+TRAIL_ACTIVATION_R = 0.5
+# The M15/N12 variant has no fixed TP. Ignore any legacy TP_R_MULTIPLE env var.
+TP_R_MULTIPLE = 0.0
+ENGINE_VARIANT = "M15_N12_SWING_PRIORITY"
 LOCK = threading.RLock()
 
 
@@ -27,11 +33,13 @@ def _empty_state():
     return {
         "m1": [],
         "m5": [],
+        "m15": [],
         "range": None,
         "oco": None,
         "position": None,
         "last_m1": None,
         "last_m5": None,
+        "last_m15": None,
         "last_range_key": None,
         "health": "STARTING",
         "last_error": None,
@@ -188,37 +196,51 @@ def pivots(candles, left, right):
     return out
 
 
-def detect_range(m5, last_range_key=None):
-    ps = pivots(m5, PIVOT_LEFT, PIVOT_RIGHT)
-    for j in range(len(ps) - 1, 0, -1):
-        a, b = ps[j - 1], ps[j]
-        if a[0] == b[0] or b[1] < a[1]:
-            continue
-        confirm_idx = b[1] + PIVOT_RIGHT
-        start = confirm_idx + 1
-        end = start + RANGE_BARS
-        if end > len(m5):
-            continue
-        window = m5[start:end]
-        hi = max(x["high"] for x in window)
-        lo = min(x["low"] for x in window)
-        mid = (hi + lo) / 2
-        width = (hi - lo) / mid if mid else 0
-        key = f"{m5[a[1]]['time']}:{m5[b[1]]['time']}:{m5[end - 1]['time']}"
-        if width < MIN_RANGE_PCT:
-            continue
-        if key == last_range_key:
-            return None
-        return {
-            "key": key,
-            "high": hi,
-            "low": lo,
-            "mid": mid,
-            "width_pct": width * 100,
-            "formed_at": m5[end - 1]["time"] + 300,
-            "status": "WAIT_MIDPOINT",
-        }
-    return None
+def detect_range(m15, last_range_key=None):
+    """Build range from the most structurally extreme confirmed M15 swings in N=12.
+
+    Do not select the newest pivot pair: among confirmed pivot highs/lows in the
+    12-closed-candle window, the highest high and lowest low define the structure.
+    Both pivots must have 2 closed right-hand candles, so there is no lookahead.
+    """
+    if len(m15) < RANGE_BARS:
+        return None
+    window = m15[-RANGE_BARS:]
+    ps = pivots(window, PIVOT_LEFT, PIVOT_RIGHT)
+    highs = [p for p in ps if p[0] == "H"]
+    lows = [p for p in ps if p[0] == "L"]
+    if not highs or not lows:
+        return None
+
+    # Structural priority: highest confirmed swing high and lowest confirmed swing low,
+    # even when either is older than a more recent, smaller local pivot.
+    high_pivot = max(highs, key=lambda p: p[2])
+    low_pivot = min(lows, key=lambda p: p[2])
+    hi, lo = high_pivot[2], low_pivot[2]
+    mid = (hi + lo) / 2
+    width = (hi - lo) / mid if mid else 0
+    if not (MIN_RANGE_PCT <= width <= MAX_RANGE_PCT):
+        return None
+
+    high_confirm_idx = high_pivot[1] + PIVOT_RIGHT
+    low_confirm_idx = low_pivot[1] + PIVOT_RIGHT
+    formed_idx = max(high_confirm_idx, low_confirm_idx)
+    formed_at = window[formed_idx]["time"] + 900
+    key = f"{window[high_pivot[1]]['time']}:{hi}:{window[low_pivot[1]]['time']}:{lo}"
+    if key == last_range_key:
+        return None
+    return {
+        "key": key,
+        "high": hi,
+        "low": lo,
+        "mid": mid,
+        "width_pct": width * 100,
+        "high_swing_time": window[high_pivot[1]]["time"],
+        "low_swing_time": window[low_pivot[1]]["time"],
+        "formed_at": formed_at,
+        "expires_at": formed_at + RANGE_TTL_BARS * 900,
+        "status": "WAIT_MIDPOINT",
+    }
 
 
 def swing_trailing(m1, pos):
@@ -239,22 +261,27 @@ def swing_trailing(m1, pos):
             log(pos["symbol"], "TRAIL_UPDATE", price, direction="SHORT", swing_time=m1[idx]["time"])
 
 
-def process(symbol, m1, m5):
+def process(symbol, m1, m15):
     s = STATE[symbol]
     with LOCK:
-        s["m1"], s["m5"] = m1, m5
-        if not m1 or not m5:
+        s["m1"], s["m15"] = m1, m15
+        if not m1 or not m15:
             return
         last = m1[-1]
 
         if s["position"] is None and s["oco"] is None:
-            nr = detect_range(m5, s.get("last_range_key"))
+            nr = detect_range(m15, s.get("last_range_key"))
             if nr:
                 s["range"] = nr
                 s["last_range_key"] = nr["key"]
                 log(symbol, "RANGE_DETECTED", nr["mid"], **nr)
 
         rg = s["range"]
+        if rg and last["time"] + 60 >= rg.get("expires_at", float("inf")):
+            log(symbol, "RANGE_EXPIRED", last["close"], range_key=rg["key"])
+            s["range"] = None
+            rg = None
+
         if rg and rg.get("status") in ("REJECTED", "AMBIGUOUS") and s["position"] is None and s["oco"] is None:
             s["range"] = None
             rg = None
@@ -301,29 +328,26 @@ def process(symbol, m1, m5):
                     "range_low": rg["low"],
                     "last_swing_idx": -1,
                     "entry_bar_time": last["time"],
+                    "mfe_points": 0.0,
+                    "trail_activated": False,
                 }
                 log(symbol, "PAPER_ENTRY", fill, direction=direction, initial_sl=rg["mid"], variant=ENGINE_VARIANT)
                 s["oco"] = None
 
         pos = s["position"]
         if pos and last["time"] > pos["entry_bar_time"]:
-            # SL has priority if the same candle also reaches the R-based TP.
+            # SL remains the only automatic exit; this variant deliberately has no fixed TP.
             hit_sl = (last["low"] <= pos["sl"]) if pos["direction"] == "LONG" else (last["high"] >= pos["sl"])
             exit_reason = "SL" if hit_sl else None
             exit_price = pos["sl"] if hit_sl else None
 
             risk = abs(pos["entry"] - pos["initial_sl"])
-            if not hit_sl and TP_R_MULTIPLE > 0 and risk > 0:
-                tp_price = (
-                    pos["entry"] + risk * TP_R_MULTIPLE
-                    if pos["direction"] == "LONG"
-                    else pos["entry"] - risk * TP_R_MULTIPLE
-                )
-                hit_tp = (last["high"] >= tp_price) if pos["direction"] == "LONG" else (last["low"] <= tp_price)
-                if hit_tp:
-                    exit_price = tp_price
-                    exit_reason = "TP_05R" if TP_R_MULTIPLE == 0.5 else f"TP_{TP_R_MULTIPLE}"
-
+            favorable = (last["high"] - pos["entry"]) if pos["direction"] == "LONG" else (pos["entry"] - last["low"])
+            pos["mfe_points"] = max(pos.get("mfe_points", 0.0), favorable)
+            if not hit_sl and risk > 0 and not pos.get("trail_activated") and pos["mfe_points"] >= risk * TRAIL_ACTIVATION_R:
+                pos["trail_activated"] = True
+                log(symbol, "TRAIL_ACTIVATED", last["close"], direction=pos["direction"],
+                    activation_R=TRAIL_ACTIVATION_R, mfe_points=pos["mfe_points"])
             if exit_reason:
                 pnl = (exit_price - pos["entry"]) if pos["direction"] == "LONG" else (pos["entry"] - exit_price)
                 rr = pnl / risk if risk else None
@@ -360,7 +384,7 @@ def process(symbol, m1, m5):
                     log(symbol, "PAPER_EXIT_TP", exit_price, direction=pos["direction"], pnl_points=pnl, r_multiple=rr, exit_reason=exit_reason)
                 s["position"] = None
                 s["range"] = None
-            else:
+            elif pos.get("trail_activated"):
                 swing_trailing(m1, pos)
 
 
@@ -373,6 +397,7 @@ def snapshot():
                 "last_error": s["last_error"],
                 "last_m1": s["last_m1"],
                 "last_m5": s["last_m5"],
+                "last_m15": s["last_m15"],
                 "price": s["m1"][-1]["close"] if s["m1"] else None,
                 "range": s["range"],
                 "oco": s["oco"],
@@ -399,8 +424,8 @@ def run():
         for sym in SYMBOLS:
             try:
                 m1 = fetch(sym, "Min1", 500)
-                m5 = fetch(sym, "Min5", 500)
-                if not m1 or not m5:
+                m15 = fetch(sym, "Min15", 500)
+                if not m1 or not m15:
                     raise RuntimeError("No closed candles returned")
                 with LOCK:
                     s = STATE[sym]
@@ -411,16 +436,16 @@ def run():
                         s["last_m5"] = m5[-1]["time"]
                         s["health"] = "OK"
                         s["last_error"] = None
-                        log(sym, "DATA_BOOTSTRAP", m1[-1]["close"], m1_bars=len(m1), m5_bars=len(m5))
+                        log(sym, "DATA_BOOTSTRAP", m1[-1]["close"], m1_bars=len(m1), m15_bars=len(m15))
                     else:
                         new = [x for x in m1 if x["time"] > previous]
                         for bar in new:
                             hist = [x for x in m1 if x["time"] <= bar["time"]]
-                            hist5 = [x for x in m5 if x["time"] + 300 <= bar["time"] + 60]
-                            process(sym, hist[-500:], hist5[-500:])
+                            hist15 = [x for x in m15 if x["time"] + 900 <= bar["time"] + 60]
+                            process(sym, hist[-500:], hist15[-500:])
                             s["last_m1"] = bar["time"]
-                            if hist5:
-                                s["last_m5"] = hist5[-1]["time"]
+                            if hist15:
+                                s["last_m15"] = hist15[-1]["time"]
                         s["health"] = "OK"
                         s["last_error"] = None
             except Exception as e:
