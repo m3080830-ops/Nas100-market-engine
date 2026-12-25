@@ -1,14 +1,25 @@
-name: Neptune Variant A November 2026 backtest
+name: Neptune Variant A custom UTC window replay
 on:
   push:
     branches:
       - research/live-oco-mexc
     paths:
-      - '.github/workflows/__temporary_manual_only_placeholder__'
+      - '.github/workflows/neptune-november-backtest.yml'
+      - 'download_mexc_november.py'
+      - 'backtest_variant_a.py'
+      - 'oco_engine.py'
   workflow_dispatch:
 jobs:
   backtest:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      START_UTC: "2026-12-24T23:00:00Z"
+      END_UTC: "2026-12-25T02:00:00Z"
+      TRAIL_LEFT: "2"
+      TRAIL_RIGHT: "2"
+      TP_R_MULTIPLE: "0.5"
+      ENGINE_VARIANT: "A"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,15 +27,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Download MEXC NAS100 candles
+      - name: Download exact MEXC NAS100 window
         run: python download_mexc_november.py
-      - name: Run Variant A historical replay
+      - name: Replay deployed Variant A engine logic
         run: python backtest_variant_a.py
-      - name: Upload raw candles and report
+      - name: Upload source candles and replay report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neptune-variant-a-nas100-2026-11-01-to-11-15
+          name: neptune-nas100-variant-a-2026-12-24-2300-to-2026-12-25-0200-utc
           path: |
             backtest_data/*.csv
+            backtest_data/download_status.json
             backtest_results/report.json
             backtest_results/trades.csv
