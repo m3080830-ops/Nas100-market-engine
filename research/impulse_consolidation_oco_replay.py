@@ -20,6 +20,7 @@ MAX_RANGE_PCT = float(os.getenv("MAX_RANGE_PCT", "0.015"))
 BUFFERS = (0.0005, 0.0020)
 TRAIL_L = TRAIL_R = 2
 TRAIL_ACTIVATION_R = 0.5
+RANGE_TTL_BARS = 16
 OUT = Path("backtest_results"); OUT.mkdir(exist_ok=True)
 DATA = Path("backtest_data")
 
@@ -111,8 +112,12 @@ def replay(m1,m15,buffer_pct):
                 if cand["key"] not in used:
                     active=cand; used.add(cand["key"]); state="WAIT_MID"; break
         if active and state=="WAIT_MID":
-            if close_ts<=active["formed_at"]: continue
-            if bar["low"]<=active["mid"]<=bar["high"]:
+            if close_ts >= active["formed_at"] + RANGE_TTL_BARS*900:
+                events.append({"time":t,"event":"RANGE_EXPIRED_WAIT_MID","key":active["key"]})
+                active=None; state="SCAN"
+            elif close_ts<=active["formed_at"]:
+                continue
+            elif bar["low"]<=active["mid"]<=bar["high"]:
                 buf=active["mid"]*buffer_pct
                 oco={"buy":active["high"]+buf,"sell":active["low"]-buf,
                      "mid":active["mid"],"range":active,"armed":t}
@@ -121,6 +126,9 @@ def replay(m1,m15,buffer_pct):
             elif bar["high"]>=active["high"] or bar["low"]<=active["low"]:
                 reject_pre_mid+=1; events.append({"time":t,"event":"BREAK_BEFORE_MIDPOINT","key":active["key"]})
                 active=None; state="SCAN"
+        if oco and close_ts >= oco["range"]["formed_at"] + RANGE_TTL_BARS*900:
+            events.append({"time":t,"event":"OCO_EXPIRED","key":oco["range"]["key"]})
+            oco=None; active=None; state="SCAN"
         if oco and t>oco["armed"]:
             up=bar["high"]>=oco["buy"]; down=bar["low"]<=oco["sell"]
             if up and down:
@@ -191,7 +199,7 @@ def main():
           "impulse_range_multiple_min":IMPULSE_RANGE_MULT_MIN,"range_width_pct":[MIN_RANGE_PCT*100,MAX_RANGE_PCT*100],
           "min_overlap_pair_fraction":0.70,"oco_midpoint_arm":True,"entry_buffer_pct":[0.05,0.20],
           "initial_sl":"midpoint","trailing_activation_R":TRAIL_ACTIVATION_R,
-          "trailing_pivots_m1":"2/2 confirmed","fixed_tp":False},
+          "trailing_pivots_m1":"2/2 confirmed","range_ttl_m15_bars":RANGE_TTL_BARS,"fixed_tp":False},
           "results":results,"note":"Closed candles only. No fees, funding or slippage. Stop-first OHLC handling. This is a research replay, not live execution."})
     (OUT/"impulse_consolidation_oco_replay.json").write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!="results"} | ({"results":[{k:v for k,v in r.items() if k not in ("trade_details","setup_details","open_position_at_end")} for r in report["results"]]} if report.get("status")=="COMPLETED" else {}),indent=2))
