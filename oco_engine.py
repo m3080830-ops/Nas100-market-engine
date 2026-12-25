@@ -174,7 +174,9 @@ def fetch(symbol, interval, limit=500):
     else:
         raise RuntimeError(f"Unexpected kline payload for {symbol}/{interval}: {str(obj)[:250]}")
     rows.sort(key=lambda x: x["time"])
-    duration = 60 if interval == "Min1" else 300
+    duration = {"Min1": 60, "Min5": 300, "Min15": 900}.get(interval)
+    if duration is None:
+        raise ValueError(f"Unsupported candle interval: {interval}")
     cutoff = int(time.time())
     return [x for x in rows if x["time"] + duration <= cutoff]
 
@@ -431,9 +433,9 @@ def run():
                     s = STATE[sym]
                     previous = s["last_m1"]
                     if previous is None:
-                        s["m1"], s["m5"] = m1, m5
+                        s["m1"], s["m15"] = m1, m15
                         s["last_m1"] = m1[-1]["time"]
-                        s["last_m5"] = m5[-1]["time"]
+                        s["last_m15"] = m15[-1]["time"]
                         s["health"] = "OK"
                         s["last_error"] = None
                         log(sym, "DATA_BOOTSTRAP", m1[-1]["close"], m1_bars=len(m1), m15_bars=len(m15))
