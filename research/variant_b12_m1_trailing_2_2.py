@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--report",default="backtest_results/variant_b12_m1_trailing_2_2.json")
     ap.add_argument("--blocked-hours-warsaw",default="14,23",help="Comma-separated Warsaw hours blocked in hours modes")
     ap.add_argument("--filter-mode",choices=["none","hours","ema9_h1","hours_and_ema9"],default="none")
+    ap.add_argument("--range-mode",choices=["legacy_12bar","swing_m15_3_3"],default="swing_m15_3_3")
     args=ap.parse_args()
     start,end=ts(args.start),ts(args.end)
     if start>=end: raise ValueError("--start must precede --end")
@@ -82,6 +83,7 @@ def main():
     m15=resample_m15(m1)
     h1=resample_h1(m1); closed_h1=[]; h1_i=0
     closed_m15=[]; m15_i=0
+    confirmed_swings=[]; swing_scan_i=0; last_range_swing_key=None
     trades=[]; events=[]; range_count=reject_count=expired_count=ambiguous_count=0
     rg=None; oco=None; pos=None; last_key=None
     blocked={int(x.strip()) for x in args.blocked_hours_warsaw.split(",") if x.strip()}
@@ -118,26 +120,50 @@ def main():
             closed_h1.append(h1[h1_i]); h1_i+=1
         if t<start: continue
 
-        # Create B12 range only on a newly closed M15 candle, from last 12 closed M15 candles.
-        if pos is None and oco is None and rg is None and m15_i>0 and closed_m15:
-            latest=closed_m15[-1]
-            # Do not recreate on every M1 step: only at the first M1 open after an M15 close.
+        # Update confirmed M15 3/3 swings using only candles fully closed by time t.
+        while swing_scan_i+3 < len(closed_m15):
+            pivot_idx=swing_scan_i
+            p=pivot_at(closed_m15,pivot_idx,3,3)
+            if p:
+                typ,price=p
+                swing={"type":typ,"price":price,"pivot_time":closed_m15[pivot_idx]["time"],
+                       "confirmed_at":closed_m15[pivot_idx+3]["time"]+M15}
+                confirmed_swings.append(swing)
+                events.append({"time_utc":fmt(swing["confirmed_at"]),"event":"M15_SWING_CONFIRMED",**swing})
+            swing_scan_i+=1
+
+        # Range from the latest confirmed swing high and latest confirmed swing low.
+        if pos is None and oco is None and rg is None and closed_m15:
             newly_closed=(t%M15==0)
-            if newly_closed and len(closed_m15)>=12:
-                w=closed_m15[-12:]
-                if any(w[j+1]["time"]-w[j]["time"]!=M15 for j in range(11)):
-                    w=[]
-                if not w: continue
-                hi=max(x["high"] for x in w); lo=min(x["low"] for x in w)
-                mid=(hi+lo)/2; width=(hi-lo)/mid if mid else 0
-                key=f"12:{w[0]['time']}:{w[-1]['time']}"
-                if 0.003<=width<=0.015 and key!=last_key:
-                    rg={"key":key,"high":hi,"low":lo,"mid":mid,"width_pct":width,
-                        "formed_at":w[-1]["time"]+M15,"expires_at":w[-1]["time"]+M15+16*M15,
-                        "status":"WAIT_MIDPOINT"}
-                    last_key=key; range_count+=1
-                    events.append({"time_utc":fmt(t),"event":"RANGE_CREATED","range_key":key,
-                        "high":hi,"low":lo,"mid":mid,"width_pct":width*100})
+            if newly_closed:
+                if args.range_mode=="legacy_12bar" and len(closed_m15)>=12:
+                    w=closed_m15[-12:]
+                    if any(w[j+1]["time"]-w[j]["time"]!=M15 for j in range(11]):
+                        w=[]
+                    if w:
+                        hi=max(x["high"] for x in w); lo=min(x["low"] for x in w)
+                        range_key=f"12:{w[0]['time']}:{w[-1]['time']}"
+                        formed=w[-1]["time"]+M15
+                    else: hi=lo=0; range_key=None; formed=t
+                else:
+                    highs=[x for x in confirmed_swings if x["type"]=="H"]
+                    lows=[x for x in confirmed_swings if x["type"]=="L"]
+                    if highs and lows:
+                        sh,sl=highs[-1],lows[-1]
+                        hi,lo=sh["price"],sl["price"]
+                        range_key=f"swing33:{sh['pivot_time']}:{sl['pivot_time']}"
+                        formed=max(sh["confirmed_at"],sl["confirmed_at"])
+                    else: hi=lo=0; range_key=None; formed=t
+                if range_key and hi>lo:
+                    mid=(hi+lo)/2; width=(hi-lo)/mid if mid else 0
+                    is_new=range_key!=last_key
+                    if is_new and 0.003<=width<=0.015 and t>=formed:
+                        rg={"key":range_key,"high":hi,"low":lo,"mid":mid,"width_pct":width,
+                            "formed_at":formed,"expires_at":formed+16*M15,"status":"WAIT_MIDPOINT"}
+                        last_key=range_key; range_count+=1
+                        events.append({"time_utc":fmt(t),"event":"RANGE_CREATED","range_key":range_key,
+                            "high":hi,"low":lo,"mid":mid,"width_pct":width*100,
+                            "source":"M15_SWING_3_3" if args.range_mode=="swing_m15_3_3" else "LEGACY_12_M15"})
 
         if rg and t>=rg["expires_at"] and pos is None:
             expired_count+=1; events.append({"time_utc":fmt(t),"event":"RANGE_EXPIRED","range_key":rg["key"]})
@@ -235,8 +261,8 @@ def main():
       "data":{"m1_available_total":len(m1),"warmup_m1":warmup_count,
       "m1_tested":len(m1)-warmup_count,"m1_gaps":sum(1 for j in range(1,len(m1)) if m1[j]["time"]-m1[j-1]["time"]!=M1),
       "m15_complete_total":len(m15)},
-      "configuration":{"variant":"B consolidation","filter_mode":args.filter_mode,"blocked_hours_warsaw":sorted(blocked) if args.filter_mode in ("hours","hours_and_ema9") else [],"h1_filter":"EMA9 delta between latest two consecutive fully closed H1 bars; LONG delta >= 0, SHORT delta <= 0; insufficient H1 data rejects entry","range_window_closed_m15":12,
-      "range_width_pct":[0.3,1.5],"range_ttl_closed_m15":16,"activation":"price touches midpoint",
+      "configuration":{"variant":"B consolidation","range_mode":args.range_mode,"m15_swing_confirmation":"3 left / 3 right fully closed M15 candles","filter_mode":args.filter_mode,"blocked_hours_warsaw":sorted(blocked) if args.filter_mode in ("hours","hours_and_ema9") else [],"h1_filter":"EMA9 delta between latest two consecutive fully closed H1 bars; LONG delta >= 0, SHORT delta <= 0; insufficient H1 data rejects entry","range_window_closed_m15":12 if args.range_mode=="legacy_12bar" else None,
+      "range_width_pct":[0.3,1.5],"range_definition":"latest confirmed M15 swing high and latest confirmed M15 swing low" if args.range_mode=="swing_m15_3_3" else "highest high and lowest low of last 12 closed M15 candles","range_ttl_closed_m15":16,"activation":"price touches midpoint",
       "oco":"buy stop at range high / sell stop at range low; fill no earlier than next M1 candle",
       "initial_sl":"range midpoint","trailing":"M1 confirmed swing L/R=2/2, no loosening",
       "fixed_tp":False,"paper_only":True,"no_lookahead":True},
