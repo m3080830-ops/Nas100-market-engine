@@ -40,16 +40,14 @@ jobs:
         env:
           START_UTC: ${{ inputs.start_utc || '2026-11-27T00:00:00Z' }}
           END_UTC: ${{ inputs.end_utc || '2026-12-25T00:00:00Z' }}
-      - name: Run four comparable B12 filter variants on the same M1 archive
+      - name: Run baseline and selected Warsaw-hours strategy on identical M1 archive
         run: |
-          COMMON="--start ${{ inputs.start_utc || '2026-11-27T00:00:00Z' }} --end ${{ inputs.end_utc || '2026-12-25T00:00:00Z' }}"
-          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode none --report backtest_results/b12_none.json
-          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode hours --blocked-hours-warsaw 14,23 --report backtest_results/b12_hours_14_23.json
-          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode ema9_h1 --report backtest_results/b12_ema9_h1.json
-          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode hours_and_ema9 --blocked-hours-warsaw 14,23 --report backtest_results/b12_hours_and_ema9.json
+          COMMON="--start ${{ inputs.start_utc || '2026-11-27T00:00:00Z' }} --end ${{ inputs.end_utc || '2026-12-25T00:00:00Z' }} --range-mode swing_m15_3_3"
+          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode none --report backtest_results/b12_swing33_baseline.json
+          python research/variant_b12_m1_trailing_2_2.py $COMMON --filter-mode hours --blocked-hours-warsaw 14,23 --report backtest_results/b12_swing33_warsaw_hours.json
       - name: Upload full trade-level report
         uses: actions/upload-artifact@v4
         with:
           name: nas100-variant-b12-m1-trailing-2-2
-          path: backtest_results/b12_*.json
+          path: backtest_results/b12_swing33_*.json
           retention-days: 30
