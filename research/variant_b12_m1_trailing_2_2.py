@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Variant B12 research replay: 12 closed M15 candles, M1 swing trailing 2/2.
+Paper only. Closed-candle/no-lookahead execution. Public MEXC Futures candles.
+"""
+import argparse, csv, json, math
+from collections import defaultdict
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from pathlib import Path
+
+M1=60; M15=900; SYMBOL="NAS100_USDT"
+WARSAW=ZoneInfo("Europe/Warsaw")
+
+def ts(s):
+    d=datetime.fromisoformat(s.replace("Z","+00:00"))
+    if d.tzinfo is None: raise ValueError("UTC timezone required")
+    return int(d.astimezone(timezone.utc).timestamp())
+
+def fmt(t, zone=timezone.utc):
+    return datetime.fromtimestamp(t, zone).isoformat()
+
+def read_csv(path):
+    with open(path,newline="",encoding="utf-8") as f:
+        return sorted([{k:(int(r[k]) if k=="time" else float(r[k])) for k in
+            ("time","open","high","low","close","volume")} for r in csv.DictReader(f)],
+            key=lambda x:x["time"])
+
+def resample_m15(m1):
+    groups=defaultdict(list)
+    for b in m1: groups[(b["time"]//M15)*M15].append(b)
+    out=[]
+    for t,rows in sorted(groups.items()):
+        rows=sorted(rows,key=lambda x:x["time"])
+        if len(rows)!=15 or any(rows[i]["time"]!=t+i*M1 for i in range(15)): continue
+        out.append({"time":t,"open":rows[0]["open"],"high":max(x["high"] for x in rows),
+            "low":min(x["low"] for x in rows),"close":rows[-1]["close"],
+            "volume":sum(x["volume"] for x in rows)})
+    return out
+
+def pivot_at(bars, idx, left=2, right=2):
+    if idx<left or idx+right>=len(bars): return None
+    c=bars[idx]; nb=bars[idx-left:idx]+bars[idx+1:idx+right+1]
+    hi=c["high"]>max(x["high"] for x in nb)
+    lo=c["low"]<min(x["low"] for x in nb)
+    if hi==lo: return None
+    return ("H" if hi else "L", c["high"] if hi else c["low"])
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--start",default="2026-11-27T00:00:00Z")
+    ap.add_argument("--end",default="2026-12-25T00:00:00Z")
+    ap.add_argument("--m1",default="backtest_data/min1.csv")
+    ap.add_argument("--report",default="backtest_results/variant_b12_m1_trailing_2_2.json")
+    ap.add_argument("--blocked-hours-warsaw",default="",help="Comma-separated local hours 0..23; empty means audit only, no filter")
+    args=ap.parse_args()
+    start,end=ts(args.start),ts(args.end)
+    if start>=end: raise ValueError("--start must precede --end")
+    m1=read_csv(args.m1); m15=resample_m15(m1)
+    expected=list(range(start,end,M1))
+    bytime={b["time"]:b for b in m1}
+    missing=[t for t in expected if t not in bytime]
+    if missing: raise RuntimeError(f"Incomplete M1 replay: missing {len(missing)} of {len(expected)} candles; first={fmt(missing[0])}")
+    if not any(b["time"]<start for b in m1): raise RuntimeError("No warmup candles before start")
+    # Use only the requested replay period for execution, but retain warmup for M15 structure.
+    closed_m15=[]; m15_i=0
+    trades=[]; events=[]; range_count=reject_count=expired_count=ambiguous_count=0
+    rg=None; oco=None; pos=None; last_key=None
+    blocked={int(x.strip()) for x in args.blocked_hours_warsaw.split(",") if x.strip()}
+    if any(h<0 or h>23 for h in blocked): raise ValueError("Blocked hours must be 0..23")
+    hourly=defaultdict(int); filtered_hourly=defaultdict(int)
+    for i,bar in enumerate(m1):
+        t=bar["time"]
+        if t>=end: break
+        # At candle open t, expose only M15 candles already fully closed.
+        while m15_i<len(m15) and m15[m15_i]["time"]+M15<=t:
+            closed_m15.append(m15[m15_i]); m15_i+=1
+        if t<start: continue
+
+        # Create B12 range only on a newly closed M15 candle, from last 12 closed M15 candles.
+        if pos is None and oco is None and rg is None and m15_i>0 and closed_m15:
+            latest=closed_m15[-1]
+            # Do not recreate on every M1 step: only at the first M1 open after an M15 close.
+            newly_closed=(t%M15==0)
+            if newly_closed and len(closed_m15)>=12:
+                w=closed_m15[-12:]
+                hi=max(x["high"] for x in w); lo=min(x["low"] for x in w)
+                mid=(hi+lo)/2; width=(hi-lo)/mid if mid else 0
+                key=f"12:{w[0]['time']}:{w[-1]['time']}"
+                if 0.003<=width<=0.015 and key!=last_key:
+                    rg={"key":key,"high":hi,"low":lo,"mid":mid,"width_pct":width,
+                        "formed_at":w[-1]["time"]+M15,"expires_at":w[-1]["time"]+M15+16*M15,
+                        "status":"WAIT_MIDPOINT"}
+                    last_key=key; range_count+=1
+                    events.append({"time_utc":fmt(t),"event":"RANGE_CREATED","range_key":key,
+                        "high":hi,"low":lo,"mid":mid,"width_pct":width*100})
+
+        if rg and t>=rg["expires_at"] and pos is None:
+            expired_count+=1; events.append({"time_utc":fmt(t),"event":"RANGE_EXPIRED","range_key":rg["key"]})
+            rg=None; oco=None
+        if rg and oco is None and pos is None and rg["status"]=="WAIT_MIDPOINT" and t>=rg["formed_at"]:
+            if bar["low"]<=rg["mid"]<=bar["high"]:
+                rg["status"]="ARMED"; rg["armed_at"]=t
+                oco={"buy_stop":rg["high"],"sell_stop":rg["low"],"armed_at":t}
+                events.append({"time_utc":fmt(t),"event":"OCO_ARMED","range_key":rg["key"]})
+            elif bar["high"]>=rg["high"] or bar["low"]<=rg["low"]:
+                reject_count+=1
+                events.append({"time_utc":fmt(t),"event":"BREAK_BEFORE_MIDPOINT","range_key":rg["key"]})
+                rg=None
+
+        # OCO fill on a later M1 candle; if both sides hit within one OHLC candle, mark ambiguous.
+        if oco and pos is None and t>oco["armed_at"]:
+            up=bar["high"]>=oco["buy_stop"]; dn=bar["low"]<=oco["sell_stop"]
+            if up and dn:
+                ambiguous_count+=1; events.append({"time_utc":fmt(t),"event":"AMBIGUOUS_DUAL_TRIGGER"})
+                oco=None; rg=None
+            elif up or dn:
+                direction="LONG" if up else "SHORT"
+                entry=oco["buy_stop"] if up else oco["sell_stop"]
+                pos={"direction":direction,"entry":entry,"entry_ts":t,"sl":rg["mid"],
+                    "initial_sl":rg["mid"],"last_pivot_time":None,"mfe":0.0,"mae":0.0,
+                    "range_key":rg["key"],"range_high":rg["high"],"range_low":rg["low"]}
+                events.append({"time_utc":fmt(t),"event":"ENTRY","direction":direction,
+                    "entry":entry,"initial_sl":rg["mid"],"range_key":rg["key"]})
+                oco=None
+
+        if pos and t>pos["entry_ts"]:
+            # The stop active at the OPEN of this M1 candle is tested first.
+            stop_hit=(bar["low"]<=pos["sl"]) if pos["direction"]=="LONG" else (bar["high"]>=pos["sl"])
+            if stop_hit:
+                exitp=pos["sl"]
+                pnl=(exitp-pos["entry"]) if pos["direction"]=="LONG" else (pos["entry"]-exitp)
+                risk=abs(pos["entry"]-pos["initial_sl"])
+                local_entry=datetime.fromtimestamp(pos["entry_ts"],WARSAW)
+                local_exit=datetime.fromtimestamp(t,WARSAW)
+                tr={"direction":pos["direction"],"entry_time_utc":fmt(pos["entry_ts"]),
+                    "exit_time_utc":fmt(t),"entry_time_warsaw":local_entry.isoformat(),
+                    "exit_time_warsaw":local_exit.isoformat(),"entry_hour_warsaw":local_entry.hour,
+                    "exit_hour_warsaw":local_exit.hour,"entry":pos["entry"],"exit":exitp,
+                    "initial_sl":pos["initial_sl"],"final_sl":pos["sl"],"risk_points":risk,
+                    "pnl_points":pnl,"R":pnl/risk if risk else 0,"MFE_points":pos["mfe"],
+                    "MAE_points":pos["mae"],"exit_reason":"SL","range_key":pos["range_key"],
+                    "range_high":pos["range_high"],"range_low":pos["range_low"]}
+                tr["entry_hour_blocked"]=tr["entry_hour_warsaw"] in blocked
+                trades.append(tr); hourly[local_entry.hour]+=1
+                if tr["entry_hour_blocked"]: filtered_hourly[local_entry.hour]+=1
+                events.append({"time_utc":fmt(t),"event":"EXIT","reason":"SL","R":tr["R"]})
+                pos=None; rg=None
+            else:
+                fav=(bar["high"]-pos["entry"]) if pos["direction"]=="LONG" else (pos["entry"]-bar["low"])
+                adv=(pos["entry"]-bar["low"]) if pos["direction"]=="LONG" else (bar["high"]-pos["entry"])
+                pos["mfe"]=max(pos["mfe"],fav); pos["mae"]=max(pos["mae"],adv)
+                # Swing is confirmed only after the right-hand candles have CLOSED.
+                # At open of bar i, the last fully closed M1 candle is i-1.
+                closed_idx=i-1
+                pivot_idx=closed_idx-2
+                if pivot_idx>=2 and (pos["last_pivot_time"] is None or m1[pivot_idx]["time"]>pos["last_pivot_time"]):
+                    p=pivot_at(m1[:i],pivot_idx,2,2)
+                    if p:
+                        typ,price=p
+                        if pos["direction"]=="LONG" and typ=="L" and price>pos["sl"]:
+                            old=pos["sl"]; pos["sl"]=price; pos["last_pivot_time"]=m1[pivot_idx]["time"]
+                            events.append({"time_utc":fmt(t),"event":"TRAIL_UPDATE","direction":"LONG","old_sl":old,"new_sl":price,"pivot_time_utc":fmt(m1[pivot_idx]["time"])})
+                        elif pos["direction"]=="SHORT" and typ=="H" and price<pos["sl"]:
+                            old=pos["sl"]; pos["sl"]=price; pos["last_pivot_time"]=m1[pivot_idx]["time"]
+                            events.append({"time_utc":fmt(t),"event":"TRAIL_UPDATE","direction":"SHORT","old_sl":old,"new_sl":price,"pivot_time_utc":fmt(m1[pivot_idx]["time"])})
+
+    wins=[x for x in trades if x["pnl_points"]>0]; losses=[x for x in trades if x["pnl_points"]<0]
+    gp=sum(x["pnl_points"] for x in wins); gl=abs(sum(x["pnl_points"] for x in losses))
+    eq=peak=dd=eqr=peakr=ddr=0.0
+    for x in trades:
+        eq+=x["pnl_points"]; peak=max(peak,eq); dd=max(dd,peak-eq)
+        eqr+=x["R"]; peakr=max(peakr,eqr); ddr=max(ddr,peakr-eqr)
+    report={"status":"COMPLETED","symbol":SYMBOL,"source":"MEXC Futures public M1 candles; M15 resampled from complete M1",
+      "period_utc":{"start":args.start,"end":args.end},"data":{"m1_in_window":len(expected),
+      "m1_missing":len(missing),"m15_complete_total":len(m15),"warmup_m1":sum(x["time"]<start for x in m1)},
+      "configuration":{"variant":"B consolidation","range_window_closed_m15":12,
+      "range_width_pct":[0.3,1.5],"range_ttl_closed_m15":16,"activation":"price touches midpoint",
+      "oco":"buy stop at range high / sell stop at range low; fill no earlier than next M1 candle",
+      "initial_sl":"range midpoint","trailing":"M1 confirmed swing L/R=2/2, no loosening",
+      "fixed_tp":False,"paper_only":True,"no_lookahead":True},
+      "metrics":{"ranges_created":range_count,"break_before_midpoint":reject_count,
+      "expired_ranges":expired_count,"ambiguous_dual_trigger":ambiguous_count,"trades":len(trades),
+      "wins":len(wins),"losses":len(losses),"win_rate_pct":100*len(wins)/len(trades) if trades else None,
+      "net_points":sum(x["pnl_points"] for x in trades),"net_R":sum(x["R"] for x in trades),
+      "profit_factor":gp/gl if gl else ("Infinity" if gp else None),
+      "max_drawdown_points":dd,"max_drawdown_R":ddr,"open_position_at_end":pos is not None,
+      "blocked_hours_warsaw":sorted(blocked),"trades_in_blocked_entry_hours":sum(x["entry_hour_blocked"] for x in trades)},
+      "entry_distribution_by_warsaw_hour":{str(k):hourly[k] for k in sorted(hourly)},
+      "trades":trades,"events":events,
+      "notes":["No fees, funding or slippage included.","OHLC ambiguity when both OCO stops are touched in one M1 candle is excluded.",
+      "A stop is tested using the SL active at the M1 candle open; a newly confirmed 2/2 swing can update SL only for the next candle.",
+      "Dead-hours filter is audit-only unless --blocked-hours-warsaw is explicitly supplied; no hours were inferred."]}
+    Path(args.report).parent.mkdir(parents=True,exist_ok=True)
+    Path(args.report).write_text(json.dumps(report,indent=2),encoding="utf-8")
+    print(json.dumps({"status":report["status"],"period":report["period_utc"],"data":report["data"],
+      "configuration":report["configuration"],"metrics":report["metrics"],
+      "entry_distribution_by_warsaw_hour":report["entry_distribution_by_warsaw_hour"],
+      "report":args.report},indent=2))
+
+if __name__=="__main__": main()
