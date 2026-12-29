@@ -37,6 +37,21 @@ def resample_m15(m1):
             "volume":sum(x["volume"] for x in rows)})
     return out
 
+
+def resample_h1(m1):
+    groups=defaultdict(list)
+    for b in m1: groups[(b["time"]//3600)*3600].append(b)
+    out=[]
+    for t,rows in sorted(groups.items()):
+        rows=sorted(rows,key=lambda x:x["time"])
+        if len(rows)==60 and all(rows[i]["time"]==t+i*M1 for i in range(60)):
+            out.append({"time":t,"close":rows[-1]["close"]})
+    alpha=2/10; ema=None
+    for b in out:
+        ema=b["close"] if ema is None else alpha*b["close"]+(1-alpha)*ema
+        b["ema9"]=ema
+    return out
+
 def pivot_at(bars, idx, left=2, right=2):
     if idx<left or idx+right>=len(bars): return None
     c=bars[idx]; nb=bars[idx-left:idx]+bars[idx+1:idx+right+1]
@@ -51,7 +66,8 @@ def main():
     ap.add_argument("--end",default="2026-12-25T00:00:00Z")
     ap.add_argument("--m1",default="backtest_data/min1.csv")
     ap.add_argument("--report",default="backtest_results/variant_b12_m1_trailing_2_2.json")
-    ap.add_argument("--blocked-hours-warsaw",default="",help="Comma-separated local hours 0..23; empty means audit only, no filter")
+    ap.add_argument("--blocked-hours-warsaw",default="14,23",help="Comma-separated Warsaw hours blocked in hours modes")
+    ap.add_argument("--filter-mode",choices=["none","hours","ema9_h1","hours_and_ema9"],default="none")
     args=ap.parse_args()
     start,end=ts(args.start),ts(args.end)
     if start>=end: raise ValueError("--start must precede --end")
@@ -64,6 +80,7 @@ def main():
     # Exactly the first 500 available candles are warmup; all remaining downloaded candles are tested.
     # Gaps are retained and explicitly break active setups/positions; they are never silently bridged.
     m15=resample_m15(m1)
+    h1=resample_h1(m1); closed_h1=[]; h1_i=0
     closed_m15=[]; m15_i=0
     trades=[]; events=[]; range_count=reject_count=expired_count=ambiguous_count=0
     rg=None; oco=None; pos=None; last_key=None
@@ -97,6 +114,8 @@ def main():
         # At candle open t, expose only M15 candles already fully closed.
         while m15_i<len(m15) and m15[m15_i]["time"]+M15<=t:
             closed_m15.append(m15[m15_i]); m15_i+=1
+        while h1_i<len(h1) and h1[h1_i]["time"]+3600<=t:
+            closed_h1.append(h1[h1_i]); h1_i+=1
         if t<start: continue
 
         # Create B12 range only on a newly closed M15 candle, from last 12 closed M15 candles.
@@ -142,6 +161,20 @@ def main():
             elif up or dn:
                 direction="LONG" if up else "SHORT"
                 entry=oco["buy_stop"] if up else oco["sell_stop"]
+                local_hour=datetime.fromtimestamp(t,WARSAW).hour
+                use_hours=args.filter_mode in ("hours","hours_and_ema9")
+                use_ema=args.filter_mode in ("ema9_h1","hours_and_ema9")
+                hour_reject=use_hours and local_hour in blocked
+                slope=None
+                if len(closed_h1)>=2 and closed_h1[-1]["time"]-closed_h1[-2]["time"]==3600:
+                    slope=closed_h1[-1]["ema9"]-closed_h1[-2]["ema9"]
+                ema_reject=use_ema and (slope is None or (slope<0 if direction=="LONG" else slope>0))
+                if hour_reject or ema_reject:
+                    events.append({"time_utc":fmt(t),"event":"ENTRY_REJECTED_FILTER","direction":direction,
+                        "hour_warsaw":local_hour,"hour_rejected":hour_reject,"ema9_h1_delta":slope,
+                        "ema9_h1_rejected":ema_reject,"range_key":rg["key"]})
+                    oco=None; rg=None
+                    continue
                 pos={"direction":direction,"entry":entry,"entry_ts":t,"sl":rg["mid"],
                     "initial_sl":rg["mid"],"last_pivot_time":None,"mfe":0.0,"mae":0.0,
                     "range_key":rg["key"],"range_high":rg["high"],"range_low":rg["low"]}
@@ -202,13 +235,13 @@ def main():
       "data":{"m1_available_total":len(m1),"warmup_m1":warmup_count,
       "m1_tested":len(m1)-warmup_count,"m1_gaps":sum(1 for j in range(1,len(m1)) if m1[j]["time"]-m1[j-1]["time"]!=M1),
       "m15_complete_total":len(m15)},
-      "configuration":{"variant":"B consolidation","range_window_closed_m15":12,
+      "configuration":{"variant":"B consolidation","filter_mode":args.filter_mode,"blocked_hours_warsaw":sorted(blocked) if args.filter_mode in ("hours","hours_and_ema9") else [],"h1_filter":"EMA9 delta between latest two consecutive fully closed H1 bars; LONG delta >= 0, SHORT delta <= 0; insufficient H1 data rejects entry","range_window_closed_m15":12,
       "range_width_pct":[0.3,1.5],"range_ttl_closed_m15":16,"activation":"price touches midpoint",
       "oco":"buy stop at range high / sell stop at range low; fill no earlier than next M1 candle",
       "initial_sl":"range midpoint","trailing":"M1 confirmed swing L/R=2/2, no loosening",
       "fixed_tp":False,"paper_only":True,"no_lookahead":True},
       "metrics":{"ranges_created":range_count,"break_before_midpoint":reject_count,
-      "expired_ranges":expired_count,"ambiguous_dual_trigger":ambiguous_count,"trades":len(trades),
+      "expired_ranges":expired_count,"ambiguous_dual_trigger":ambiguous_count,"filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER"),"hour_filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER" and e["hour_rejected"]),"ema9_h1_filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER" and e["ema9_h1_rejected"]),"trades":len(trades),
       "wins":len(wins),"losses":len(losses),"win_rate_pct":100*len(wins)/len(trades) if trades else None,
       "net_points":sum(x["pnl_points"] for x in trades),"net_R":sum(x["R"] for x in trades),
       "profit_factor":gp/gl if gl else ("Infinity" if gp else None),
@@ -218,7 +251,7 @@ def main():
       "trades":trades,"events":events,
       "notes":["No fees, funding or slippage included.","OHLC ambiguity when both OCO stops are touched in one M1 candle is excluded.",
       "A stop is tested using the SL active at the M1 candle open; a newly confirmed 2/2 swing can update SL only for the next candle.",
-      "Dead-hours filter is audit-only unless --blocked-hours-warsaw is explicitly supplied; no hours were inferred.",
+      "Hour and H1 EMA9 filters are applied only in their selected filter modes; H1 slope uses only consecutive fully closed H1 bars.",
       "First 500 available M1 candles are warmup; all later available candles are tested. M1 data gaps reset setups and force-close open positions at the last available candle close."]}
     Path(args.report).parent.mkdir(parents=True,exist_ok=True)
     Path(args.report).write_text(json.dumps(report,indent=2),encoding="utf-8")
