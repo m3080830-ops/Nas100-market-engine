@@ -138,7 +138,7 @@ def main():
             if newly_closed:
                 if args.range_mode=="legacy_12bar" and len(closed_m15)>=12:
                     w=closed_m15[-12:]
-                    if any(w[j+1]["time"]-w[j]["time"]!=M15 for j in range(11]):
+                    if any(w[j+1]["time"]-w[j]["time"]!=M15 for j in range(11)):
                         w=[]
                     if w:
                         hi=max(x["high"] for x in w); lo=min(x["low"] for x in w)
