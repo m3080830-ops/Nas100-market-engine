@@ -1,0 +1,53 @@
+name: NAS100 Variant B12 M1 trailing 2-2 replay
+on:
+  push:
+    branches:
+      - research/live-oco-mexc
+    paths:
+      - research/variant_b12_m1_trailing_2_2.py
+      - research/fetch_mexc_replay_data.py
+      - .github/workflows/nas100-b12-m1-2-2-replay.yml
+  workflow_dispatch:
+    inputs:
+      start_utc:
+        description: "Replay start (UTC)"
+        required: true
+        default: "2026-11-27T00:00:00Z"
+      end_utc:
+        description: "Replay end (UTC)"
+        required: true
+        default: "2026-12-25T00:00:00Z"
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download MEXC NAS100 M1 candles
+        run: |
+          python - <<'PY'
+          import os, urllib.request
+          p="research/fetch_mexc_replay_data.py"
+          s=open(p,encoding="utf-8").read()
+          s=s.replace('START_UTC="2026-11-27T00:00:00Z"', 'START_UTC="'+os.environ["START_UTC"]+'"')
+          s=s.replace('END_UTC="2026-12-25T00:00:00Z"', 'END_UTC="'+os.environ["END_UTC"]+'"')
+          open(p,"w",encoding="utf-8").write(s)
+          PY
+          python research/fetch_mexc_replay_data.py
+        env:
+          START_UTC: ${{ inputs.start_utc || '2026-11-27T00:00:00Z' }}
+          END_UTC: ${{ inputs.end_utc || '2026-12-25T00:00:00Z' }}
+      - name: Run exact B12 replay with M1 swing trailing 2/2
+        run: |
+          python research/variant_b12_m1_trailing_2_2.py \
+            --start "${{ inputs.start_utc || '2026-11-27T00:00:00Z' }}" \
+            --end "${{ inputs.end_utc || '2026-12-25T00:00:00Z' }}"
+      - name: Upload full trade-level report
+        uses: actions/upload-artifact@v4
+        with:
+          name: nas100-variant-b12-m1-trailing-2-2
+          path: backtest_results/variant_b12_m1_trailing_2_2.json
+          retention-days: 30
