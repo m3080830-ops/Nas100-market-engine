@@ -67,7 +67,7 @@ def main():
     ap.add_argument("--m1",default="backtest_data/min1.csv")
     ap.add_argument("--report",default="backtest_results/variant_b12_m1_trailing_2_2.json")
     ap.add_argument("--blocked-hours-warsaw",default="14,23",help="Comma-separated Warsaw hours blocked in hours modes")
-    ap.add_argument("--filter-mode",choices=["none","hours","ema9_h1","hours_and_ema9"],default="none")
+    ap.add_argument("--filter-mode",choices=["none","hours","ema9_h1","hours_and_ema9"],default="hours")
     ap.add_argument("--range-mode",choices=["legacy_12bar","swing_m15_3_3"],default="swing_m15_3_3")
     args=ap.parse_args()
     start,end=ts(args.start),ts(args.end)
