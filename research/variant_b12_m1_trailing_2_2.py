@@ -55,13 +55,15 @@ def main():
     args=ap.parse_args()
     start,end=ts(args.start),ts(args.end)
     if start>=end: raise ValueError("--start must precede --end")
-    m1=read_csv(args.m1); m15=resample_m15(m1)
-    expected=list(range(start,end,M1))
-    bytime={b["time"]:b for b in m1}
-    missing=[t for t in expected if t not in bytime]
-    if missing: raise RuntimeError(f"Incomplete M1 replay: missing {len(missing)} of {len(expected)} candles; first={fmt(missing[0])}")
-    if not any(b["time"]<start for b in m1): raise RuntimeError("No warmup candles before start")
-    # Use only the requested replay period for execution, but retain warmup for M15 structure.
+    m1=read_csv(args.m1)
+    if len(m1)<501: raise RuntimeError(f"Need at least 501 available M1 candles (500 warmup + 1 replay), got {len(m1)}")
+    warmup_count=500
+    actual_start=m1[warmup_count]["time"]
+    actual_end=m1[-1]["time"]+M1
+    if actual_end<=actual_start: raise RuntimeError("No replay candles after warmup")
+    # Exactly the first 500 available candles are warmup; all remaining downloaded candles are tested.
+    # Gaps are retained and explicitly break active setups/positions; they are never silently bridged.
+    m15=resample_m15(m1)
     closed_m15=[]; m15_i=0
     trades=[]; events=[]; range_count=reject_count=expired_count=ambiguous_count=0
     rg=None; oco=None; pos=None; last_key=None
@@ -70,7 +72,28 @@ def main():
     hourly=defaultdict(int); filtered_hourly=defaultdict(int)
     for i,bar in enumerate(m1):
         t=bar["time"]
-        if t>=end: break
+        if i < warmup_count: continue
+        if i > warmup_count and t != m1[i-1]["time"] + M1:
+            if pos is not None:
+                prev=m1[i-1]; exitp=prev["close"]
+                pnl=(exitp-pos["entry"]) if pos["direction"]=="LONG" else (pos["entry"]-exitp)
+                risk=abs(pos["entry"]-pos["initial_sl"])
+                le=datetime.fromtimestamp(pos["entry_ts"],WARSAW); lx=datetime.fromtimestamp(prev["time"],WARSAW)
+                tr={"direction":pos["direction"],"entry_time_utc":fmt(pos["entry_ts"]),
+                    "exit_time_utc":fmt(prev["time"]),"entry_time_warsaw":le.isoformat(),
+                    "exit_time_warsaw":lx.isoformat(),"entry_hour_warsaw":le.hour,
+                    "exit_hour_warsaw":lx.hour,"entry":pos["entry"],"exit":exitp,
+                    "initial_sl":pos["initial_sl"],"final_sl":pos["sl"],"risk_points":risk,
+                    "pnl_points":pnl,"R":pnl/risk if risk else 0,"MFE_points":pos["mfe"],
+                    "MAE_points":pos["mae"],"exit_reason":"DATA_GAP","range_key":pos["range_key"],
+                    "range_high":pos["range_high"],"range_low":pos["range_low"]}
+                tr["entry_hour_blocked"]=tr["entry_hour_warsaw"] in blocked
+                trades.append(tr); hourly[le.hour]+=1
+                events.append({"time_utc":fmt(t),"event":"FORCED_EXIT_DATA_GAP","last_valid_close":exitp,"R":tr["R"]})
+                pos=None
+            if rg is not None or oco is not None:
+                events.append({"time_utc":fmt(t),"event":"SETUP_RESET_DATA_GAP"})
+            rg=None; oco=None
         # At candle open t, expose only M15 candles already fully closed.
         while m15_i<len(m15) and m15[m15_i]["time"]+M15<=t:
             closed_m15.append(m15[m15_i]); m15_i+=1
@@ -83,6 +106,9 @@ def main():
             newly_closed=(t%M15==0)
             if newly_closed and len(closed_m15)>=12:
                 w=closed_m15[-12:]
+                if any(w[j+1]["time"]-w[j]["time"]!=M15 for j in range(11)):
+                    w=[]
+                if not w: continue
                 hi=max(x["high"] for x in w); lo=min(x["low"] for x in w)
                 mid=(hi+lo)/2; width=(hi-lo)/mid if mid else 0
                 key=f"12:{w[0]['time']}:{w[-1]['time']}"
@@ -171,8 +197,11 @@ def main():
         eq+=x["pnl_points"]; peak=max(peak,eq); dd=max(dd,peak-eq)
         eqr+=x["R"]; peakr=max(peakr,eqr); ddr=max(ddr,peakr-eqr)
     report={"status":"COMPLETED","symbol":SYMBOL,"source":"MEXC Futures public M1 candles; M15 resampled from complete M1",
-      "period_utc":{"start":args.start,"end":args.end},"data":{"m1_in_window":len(expected),
-      "m1_missing":len(missing),"m15_complete_total":len(m15),"warmup_m1":sum(x["time"]<start for x in m1)},
+      "period_utc":{"requested_start":args.start,"requested_end":args.end,
+      "actual_replay_start":fmt(actual_start),"actual_replay_end_exclusive":fmt(actual_end)},
+      "data":{"m1_available_total":len(m1),"warmup_m1":warmup_count,
+      "m1_tested":len(m1)-warmup_count,"m1_gaps":sum(1 for j in range(1,len(m1)) if m1[j]["time"]-m1[j-1]["time"]!=M1),
+      "m15_complete_total":len(m15)},
       "configuration":{"variant":"B consolidation","range_window_closed_m15":12,
       "range_width_pct":[0.3,1.5],"range_ttl_closed_m15":16,"activation":"price touches midpoint",
       "oco":"buy stop at range high / sell stop at range low; fill no earlier than next M1 candle",
@@ -189,7 +218,8 @@ def main():
       "trades":trades,"events":events,
       "notes":["No fees, funding or slippage included.","OHLC ambiguity when both OCO stops are touched in one M1 candle is excluded.",
       "A stop is tested using the SL active at the M1 candle open; a newly confirmed 2/2 swing can update SL only for the next candle.",
-      "Dead-hours filter is audit-only unless --blocked-hours-warsaw is explicitly supplied; no hours were inferred."]}
+      "Dead-hours filter is audit-only unless --blocked-hours-warsaw is explicitly supplied; no hours were inferred.",
+      "First 500 available M1 candles are warmup; all later available candles are tested. M1 data gaps reset setups and force-close open positions at the last available candle close."]}
     Path(args.report).parent.mkdir(parents=True,exist_ok=True)
     Path(args.report).write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps({"status":report["status"],"period":report["period_utc"],"data":report["data"],
