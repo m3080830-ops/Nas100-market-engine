@@ -175,12 +175,12 @@ def main():
                 fav=(bar["high"]-pos["entry"]) if pos["direction"]=="LONG" else (pos["entry"]-bar["low"])
                 adv=(pos["entry"]-bar["low"]) if pos["direction"]=="LONG" else (bar["high"]-pos["entry"])
                 pos["mfe"]=max(pos["mfe"],fav); pos["mae"]=max(pos["mae"],adv)
-                # Swing is confirmed only after the right-hand candles have CLOSED.
-                # At open of bar i, the last fully closed M1 candle is i-1.
-                closed_idx=i-1
-                pivot_idx=closed_idx-2
+                # The current M1 candle has now closed. Confirm the 2/2 pivot
+                # using two left candles and the two fully closed right candles
+                # (i-1 and i); the new SL applies only from the next candle.
+                pivot_idx=i-2
                 if pivot_idx>=2 and (pos["last_pivot_time"] is None or m1[pivot_idx]["time"]>pos["last_pivot_time"]):
-                    p=pivot_at(m1[:i],pivot_idx,2,2)
+                    p=pivot_at(m1[:i+1],pivot_idx,2,2)
                     if p:
                         typ,price=p
                         if pos["direction"]=="LONG" and typ=="L" and price>pos["sl"]:
