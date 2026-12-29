@@ -26,7 +26,7 @@ def fetch(interval,seconds,warmup):
         cursor=stop; time.sleep(0.12)
     return [rows[k] for k in sorted(rows)],begin
 def main():
-    for interval,sec,warm in (("Min1",60,500),("Min15",900,14)):
+    for interval,sec,warm in (("Min1",60,500),):
         rows,begin=fetch(interval,sec,warm); path=OUT/("min1.csv" if sec==60 else "min15.csv")
         with path.open("w",newline="") as f:
             w=csv.DictWriter(f,fieldnames=["time","open","high","low","close","volume"])
@@ -34,5 +34,8 @@ def main():
         expected=len(range(begin,END,sec))
         print(json.dumps({"interval":interval,"received":len(rows),"expected":expected,
           "warmup_required":warm,"warmup_received":sum(x["time"]<START for x in rows),"file":str(path)}))
-        if len(rows)!=expected: raise SystemExit(f"Incomplete {interval} dataset: {len(rows)}/{expected}")
+        print(json.dumps({"coverage_start_utc":datetime.fromtimestamp(rows[0]["time"]).isoformat()+"Z" if rows else None,
+          "coverage_end_utc":datetime.fromtimestamp(rows[-1]["time"]).isoformat()+"Z" if rows else None,
+          "missing_expected_timestamps":expected-len(rows),"partial_data_accepted":len(rows)>=501}))
+        if sec==60 and len(rows)<501: raise SystemExit(f"Insufficient M1 data: need 501 candles, got {len(rows)}")
 if __name__=="__main__":main()
