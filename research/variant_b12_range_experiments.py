@@ -73,6 +73,7 @@ def main():
     ap.add_argument("--pivot-pair",choices=["latest_hl","alternating"],default="latest_hl")
     ap.add_argument("--max-pivot-gap-hours",type=float,default=0.0,help="0 disables pivot age-gap filter")
     ap.add_argument("--invalidation-mode",choices=["m1_wick","m15_close"],default="m1_wick")
+    ap.add_argument("--initial-sl-mode",choices=["midpoint","opposite_boundary"],default="midpoint")
     args=ap.parse_args()
     start,end=ts(args.start),ts(args.end)
     if start>=end: raise ValueError("--start must precede --end")
@@ -207,8 +208,9 @@ def main():
                         "ema9_h1_rejected":ema_reject,"range_key":rg["key"]})
                     oco=None; rg=None
                     continue
-                pos={"direction":direction,"entry":entry,"entry_ts":t,"sl":rg["mid"],
-                    "initial_sl":rg["mid"],"last_pivot_time":None,"mfe":0.0,"mae":0.0,
+                initial_sl=(rg["mid"] if args.initial_sl_mode=="midpoint" else (rg["low"] if direction=="LONG" else rg["high"]))
+                pos={"direction":direction,"entry":entry,"entry_ts":t,"sl":initial_sl,
+                    "initial_sl":initial_sl,"last_pivot_time":None,"mfe":0.0,"mae":0.0,
                     "range_key":rg["key"],"range_high":rg["high"],"range_low":rg["low"]}
                 events.append({"time_utc":fmt(t),"event":"ENTRY","direction":direction,
                     "entry":entry,"initial_sl":rg["mid"],"range_key":rg["key"]})
@@ -271,7 +273,7 @@ def main():
       "range_width_pct":[args.min_width_pct,1.5],"pivot_pair":args.pivot_pair,
       "max_pivot_gap_hours":args.max_pivot_gap_hours,"invalidation_mode":args.invalidation_mode,"range_definition":("last two consecutive alternating confirmed M15 swings" if args.pivot_pair=="alternating" else "latest confirmed M15 swing high and latest confirmed M15 swing low") if args.range_mode=="swing_m15_3_3" else "highest high and lowest low of last 12 closed M15 candles","range_ttl_closed_m15":16,"activation":"price touches midpoint",
       "oco":"buy stop at range high / sell stop at range low; fill no earlier than next M1 candle",
-      "initial_sl":"range midpoint","trailing":"M1 confirmed swing L/R=2/2, no loosening",
+      "initial_sl":("range midpoint" if args.initial_sl_mode=="midpoint" else "opposite range boundary"),"initial_sl_mode":args.initial_sl_mode,"trailing":"M1 confirmed swing L/R=2/2, no loosening",
       "fixed_tp":False,"paper_only":True,"no_lookahead":True},
       "metrics":{"ranges_created":range_count,"break_before_midpoint":reject_count,
       "expired_ranges":expired_count,"ambiguous_dual_trigger":ambiguous_count,"filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER"),"hour_filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER" and e["hour_rejected"]),"ema9_h1_filter_rejections":sum(1 for e in events if e["event"]=="ENTRY_REJECTED_FILTER" and e["ema9_h1_rejected"]),"trades":len(trades),
