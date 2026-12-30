@@ -48,6 +48,7 @@ jobs:
           python research/variant_b12_range_experiments.py $COMMON --pivot-pair alternating --max-pivot-gap-hours 6 --min-width-pct 0.3 --invalidation-mode m1_wick --report backtest_results/range_C_alt6h.json
           python research/variant_b12_range_experiments.py $COMMON --pivot-pair alternating --max-pivot-gap-hours 8 --min-width-pct 0.3 --invalidation-mode m1_wick --report backtest_results/range_D_alt8h.json
           python research/variant_b12_range_experiments.py $COMMON --pivot-pair alternating --max-pivot-gap-hours 6 --min-width-pct 0.3 --invalidation-mode m15_close --report backtest_results/range_E_alt6h_m15close.json
+          python research/variant_b12_range_experiments.py $COMMON --pivot-pair latest_hl --min-width-pct 0.4 --invalidation-mode m1_wick --initial-sl-mode opposite_boundary --report backtest_results/range_B1_opposite_boundary.json
       - name: Upload trade-level reports and raw M1 candles
         uses: actions/upload-artifact@v4
         with:
