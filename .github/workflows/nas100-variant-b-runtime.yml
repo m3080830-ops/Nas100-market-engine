@@ -1,0 +1,34 @@
+name: NAS100 Variant B runtime validation
+
+on:
+  push:
+    branches:
+      - research/nas100-variant-b-runtime-20261230
+    paths:
+      - nas100_variant_b_strategy.py
+      - nas100_variant_b_engine.py
+      - oco_app.py
+      - Dockerfile
+      - test_nas100_variant_b.py
+      - test_neptune_m15_strategy.py
+      - .github/workflows/nas100-variant-b-runtime.yml
+  pull_request:
+    branches:
+      - research/nas100-variant-b-runtime-20261230
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile isolated Variant B runtime and existing dashboard
+        run: python -m py_compile nas100_variant_b_strategy.py nas100_variant_b_engine.py oco_app.py
+      - name: Test Variant B runtime and strategy
+        run: python -m unittest -v test_nas100_variant_b.py
+      - name: Verify legacy Neptune strategy remains unchanged
+        run: python -m unittest -v test_neptune_m15_strategy.py
+      - name: Build container image
+        run: docker build -t nas100-variant-b-paper:test .
