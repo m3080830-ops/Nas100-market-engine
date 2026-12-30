@@ -1,78 +1,86 @@
-# Neptune Engine — NAS100 / Variant A
+# NAS100 Market Engine — Variant B (paper)
 
-This service runs the paper-only OCO Variant A engine and its web dashboard.
-It reads public MEXC Futures market data. It does not submit, cancel, or modify
-real MEXC orders and does not require API keys.
+The runtime uses the validated NAS100 Variant B strategy and the existing
+results dashboard. It reads public MEXC Futures M1 candles and runs a paper
+simulation only. It does **not** submit, cancel, or modify real MEXC orders.
 
-## Important deployment properties
+## Variant B rules
 
-- Deploy only branch `research/live-oco-mexc`.
-- One Cloud Run instance only; the engine is a single background worker.
-- CPU must remain allocated outside HTTP requests (`--no-cpu-throttling`).
-- The dashboard and worker run in the same container.
-- SQLite currently lives under `/tmp`. Cloud Run's local filesystem is
-  ephemeral: trade/event history and in-memory engine state can be lost when
-  an instance is replaced. Treat the first deployment as a live-data paper
-  observation, not as durable performance accounting. Persistent storage
-  must be added before relying on long-term statistics.
+- M15 range boundaries: latest confirmed M15 swing high and latest confirmed
+  M15 swing low; each swing requires 3 closed candles on the left and 3 on the
+  right. A pivot is used only after its right-hand confirmation candles close.
+- Range width: 0.40% to 1.50%.
+- Range expires 16 M15 bars after it is formed.
+- Activation: price touches the range midpoint.
+- OCO: paper BUY STOP at range high and SELL STOP at range low.
+- Entry: earliest subsequent M1 candle that touches one boundary. If the same
+  M1 candle touches both boundaries, the setup is marked ambiguous and skipped.
+- Initial SL: range midpoint for both directions.
+- Trailing: confirmed M1 swing 2/2; it can tighten from the first confirmed
+  qualifying swing and never loosens. There is no 0.5R activation gate.
+- No fixed take-profit.
+- No new entry at 14:00–14:59 or 23:00–23:59 Europe/Warsaw time (DST-aware).
+- Data gaps reset active setups. An open paper position is closed at the last
+  valid M1 close and marked DATA_GAP.
+- Only closed candles are used; no lookahead.
 
-## Create and deploy
+## Isolation and dashboard
 
-Run from the repository root in Google Cloud Shell after selecting the
-correct Google Cloud project:
+- nas100_variant_b_strategy.py contains strategy rules only.
+- nas100_variant_b_engine.py contains MEXC public-data polling, state
+  persistence and paper-trade/event recording.
+- oco_app.py remains the results dashboard; its layout and endpoints are
+  unchanged. It connects to the Variant B database/runtime.
+- The Docker image copies only the Variant B runtime and the dashboard. The
+  legacy oco_engine.py, main.py, Neptune-related tests and research
+  experiments are not imported by the running container.
+- Variant B uses a separate database path
+  /tmp/nas100_variant_b.sqlite3; it does not mix old Variant A rows with B.
+  Cloud Run /tmp storage is ephemeral, so durable long-term history still
+  requires persistent storage.
 
-```bash
-gcloud config get-value project
-gcloud config get-value run/region
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
-gcloud run deploy neptune-nas100-variant-a \
-  --source . \
-  --region YOUR_REGION \
-  --platform managed \
-  --allow-unauthenticated \
-  --min 1 \
-  --max 1 \
-  --concurrency 10 \
-  --cpu 1 \
-  --memory 512Mi \
-  --timeout 300 \
-  --no-cpu-throttling \
-  --set-env-vars POLL_SECONDS=10,OCO_DB_PATH=/tmp/oco_history.sqlite3
-```
+The existing Cloud Run service name is retained for URL compatibility. Do not
+deploy this branch until its CI checks pass and the new revision is explicitly
+approved.
 
-Replace `YOUR_REGION` with the Cloud Run region selected for the project.
-Do not paste API keys or secrets: this paper-data service does not use them.
+## Build and deploy after approval
+
+Run from the repository root in Google Cloud Shell after selecting the correct
+Google Cloud project. Use branch
+research/nas100-variant-b-runtime-20261230. The command below updates the
+existing paper service; it does not enable real order execution.
+
+    gcloud config get-value project
+    gcloud config get-value run/region
+    gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+    gcloud run deploy neptune-nas100-variant-a \
+      --source . \
+      --region YOUR_REGION \
+      --platform managed \
+      --allow-unauthenticated \
+      --min 1 \
+      --max 1 \
+      --concurrency 10 \
+      --cpu 1 \
+      --memory 512Mi \
+      --timeout 300 \
+      --no-cpu-throttling \
+      --set-env-vars POLL_SECONDS=10,NAS100_B_DB_PATH=/tmp/nas100_variant_b.sqlite3
+
+Replace YOUR_REGION with the Cloud Run region selected for the project. No
+API keys or secrets are required because this is still a paper-data service.
 
 ## Verify
 
-```bash
-SERVICE_URL=$(gcloud run services describe neptune-nas100-variant-a --region YOUR_REGION --format='value(status.url)')
-echo "$SERVICE_URL"
-curl -fsS "$SERVICE_URL/health"
-curl -fsS "$SERVICE_URL/api/state"
-gcloud run services logs read neptune-nas100-variant-a --region YOUR_REGION --limit 100
-```
+    SERVICE_URL=$(gcloud run services describe neptune-nas100-variant-a --region YOUR_REGION --format='value(status.url)')
+    echo "$SERVICE_URL"
+    curl -fsS "$SERVICE_URL/health"
+    curl -fsS "$SERVICE_URL/api/state"
+    gcloud run services logs read neptune-nas100-variant-a --region YOUR_REGION --limit 100
 
-Open the printed HTTPS URL in a browser to view the dashboard.
+## Rollback
 
-## Stop / rollback
+The previous Cloud Run revision remains available for rollback. To switch
+traffic back, use the exact previous revision name:
 
-To switch traffic to the latest revision:
-
-```bash
-gcloud run services update-traffic neptune-nas100-variant-a --region YOUR_REGION --to-latest
-```
-
-To roll traffic back to a specific revision, use `--to-revisions` with the
-intended revision name and traffic percentage. For example:
-
-```bash
-gcloud run services update-traffic neptune-nas100-variant-a --region YOUR_REGION --to-revisions REVISION_NAME=100
-```
-
-To stop the service entirely, delete it only after confirming the service name
-and region:
-
-```bash
-gcloud run services delete neptune-nas100-variant-a --region YOUR_REGION
-```
+    gcloud run services update-traffic neptune-nas100-variant-a --region YOUR_REGION --to-revisions PREVIOUS_REVISION=100
