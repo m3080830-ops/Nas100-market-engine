@@ -1,1 +1,1 @@
-# Neptune Variant A currently uses only the Python 3.11 standard library.
+# NAS100 Variant B runtime uses Python 3.11 standard library; tzdata is installed in Docker image.

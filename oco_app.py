@@ -3,7 +3,7 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import oco_engine as engine
+import nas100_variant_b_engine as engine
 
 PORT = int(os.environ.get("PORT", "3000"))
 
@@ -85,7 +85,7 @@ def page():
         f"<!doctype html><html><head><meta charset=utf-8>"
         f"<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<meta http-equiv=refresh content=10>"
-        f"<title>Eptune Engine — Variant A</title>"
+        f"<title>Eptune Engine — Variant B</title>"
         f"<style>"
         f"body{{margin:0;background:#0b0e13;color:#edf1f7;font:14px Arial;padding:20px}}"
         f"h1{{margin:0}}.muted{{color:#99a5b5}}"
@@ -95,7 +95,7 @@ def page():
         f"td,th{{padding:8px;border-bottom:1px solid #303a49;text-align:left}}"
         f".wrap{{overflow-x:auto}}"
         f"</style></head><body>"
-        f"<h1>Eptune Engine — NAS100 · Variant A</h1>"
+        f"<h1>Eptune Engine — NAS100 · Variant B</h1>"
         f"<p class=muted>Paper simulation · MEXC public market data · No real orders</p>"
         f"{db_notice}{cards}"
         f"<section class=card><h2>Closed paper positions</h2><div class=wrap><table>"
